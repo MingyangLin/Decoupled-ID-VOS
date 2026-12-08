@@ -1,0 +1,257 @@
+{
+  "dataset": "OVIS training split",
+  "annotation_sha256": "1ccf36821df2f2794428f4684dc56ac33f75919172b19e7d3875a64ffad48c38",
+  "plan_sha256": "fc86f036a9a8431101204cb09f89904c63c0642008320abcb9bd126fddf1baaa",
+  "sampling": {
+    "seed": 2026,
+    "gaps": [
+      1,
+      5,
+      15
+    ],
+    "time_unit": "annotation_step",
+    "per_stratum": 3,
+    "min_cal_new": 30,
+    "min_test_competing": 40,
+    "split_videos": {
+      "dev": 3,
+      "cal": 30,
+      "test": 100
+    },
+    "split_events": {
+      "dev": 45,
+      "cal": 432,
+      "test": 1224
+    },
+    "test_events_by_gap": {
+      "1": 409,
+      "5": 409,
+      "15": 406
+    }
+  },
+  "feature_extraction": {
+    "encoder": "openclip",
+    "model": "ViT-L-14-quickgelu",
+    "layer": "final visual transformer block, post-LN, pre-projection",
+    "input_size": [
+      224,
+      224
+    ],
+    "grid": [
+      16,
+      16
+    ],
+    "dtype": "torch.bfloat16",
+    "storage_dtype": "float32",
+    "mean": [
+      0.48145467042922974,
+      0.45782750844955444,
+      0.40821072459220886
+    ],
+    "std": [
+      0.2686295509338379,
+      0.2613025903701782,
+      0.27577710151672363
+    ],
+    "geometry": "aspect-preserving letterbox",
+    "erosion_radius_px": 1,
+    "dilation_radius_px": 4,
+    "morphology_grid": "encoder input pixels",
+    "ring_exclusion": "all visible masks of the requested class and letterbox padding",
+    "device": "cuda",
+    "batch_size": 32,
+    "workers": 12,
+    "weights_provider": "OpenAI",
+    "weights_sha256": "b8cca3fd41ae0c99ba7e8951adf17d267cdb84cd88be6f7c2e0eca1737a03836"
+  },
+  "extraction_counts": {
+    "frames": 8404,
+    "masks": 41834,
+    "missing_appearance": 0,
+    "missing_environment": 58,
+    "shard_video_limit": 8
+  },
+  "runtime": {
+    "python": "3.12.3",
+    "packages": {
+      "numpy": "2.3.2",
+      "open_clip_torch": "3.2.0",
+      "pillow": "11.3.0",
+      "pycocotools": "2.0.11",
+      "scipy": "1.18.1",
+      "timm": "1.0.31",
+      "torch": "2.8.0+cu128",
+      "torchvision": "0.23.0+cu128"
+    }
+  },
+  "matching": {
+    "capacity": 6,
+    "prototype_minimum": 0.55,
+    "duplicate_threshold": 0.95,
+    "ema_previous": 0.8,
+    "weight_id": 1.0,
+    "weight_geo": 0.5,
+    "weight_env": 0.25,
+    "decay_geo_steps": 3.0,
+    "decay_env_steps": 12.0,
+    "extrapolate_steps": 3,
+    "box_scale": [
+      1.0,
+      1.0,
+      0.5,
+      0.5
+    ],
+    "sigma_initial": 0.08,
+    "sigma_per_step": 0.01,
+    "sigma_cap": 0.25
+  },
+  "calibration": {
+    "empirical_rate_cap": 0.1,
+    "grid": {
+      "tau_rec": [
+        0.05,
+        0.15,
+        0.3,
+        0.5,
+        0.65,
+        0.75,
+        0.82,
+        0.88,
+        0.92,
+        0.96,
+        0.99,
+        1.0
+      ],
+      "margin": [
+        0.005,
+        0.02,
+        0.05,
+        0.1
+      ],
+      "tau_new": [
+        0.0,
+        0.05,
+        0.15,
+        0.3,
+        0.5,
+        0.65,
+        0.75,
+        0.82,
+        0.88,
+        0.92,
+        0.96
+      ]
+    },
+    "groups": {
+      "iou": {
+        "status": "ok",
+        "thresholds": {
+          "tau_rec": 0.3,
+          "margin": 0.02,
+          "tau_new": 0.05
+        },
+        "counts": {
+          "C": 750,
+          "W": 42,
+          "F": 123,
+          "U": 468,
+          "new_claimed": 4,
+          "new_correct": 10,
+          "new_deferred": 52
+        }
+      },
+      "last": {
+        "status": "ok",
+        "thresholds": {
+          "tau_rec": 0.92,
+          "margin": 0.005,
+          "tau_new": 0.82
+        },
+        "counts": {
+          "C": 649,
+          "W": 25,
+          "F": 54,
+          "U": 655,
+          "new_claimed": 3,
+          "new_correct": 14,
+          "new_deferred": 49
+        }
+      },
+      "fifo": {
+        "status": "ok",
+        "thresholds": {
+          "tau_rec": 0.92,
+          "margin": 0.005,
+          "tau_new": 0.82
+        },
+        "counts": {
+          "C": 686,
+          "W": 28,
+          "F": 21,
+          "U": 648,
+          "new_claimed": 4,
+          "new_correct": 6,
+          "new_deferred": 56
+        }
+      },
+      "diversity": {
+        "status": "ok",
+        "thresholds": {
+          "tau_rec": 0.92,
+          "margin": 0.005,
+          "tau_new": 0.88
+        },
+        "counts": {
+          "C": 673,
+          "W": 40,
+          "F": 134,
+          "U": 536,
+          "new_claimed": 4,
+          "new_correct": 30,
+          "new_deferred": 32
+        }
+      },
+      "fixed": {
+        "status": "ok",
+        "thresholds": {
+          "tau_rec": 0.82,
+          "margin": 0.02,
+          "tau_new": 0.75
+        },
+        "counts": {
+          "C": 910,
+          "W": 59,
+          "F": 87,
+          "U": 327,
+          "new_claimed": 6,
+          "new_correct": 45,
+          "new_deferred": 15
+        }
+      },
+      "decay": {
+        "status": "ok",
+        "thresholds": {
+          "tau_rec": 0.92,
+          "margin": 0.005,
+          "tau_new": 0.82
+        },
+        "counts": {
+          "C": 745,
+          "W": 32,
+          "F": 51,
+          "U": 555,
+          "new_claimed": 3,
+          "new_correct": 8,
+          "new_deferred": 55
+        }
+      }
+    }
+  },
+  "evaluation": {
+    "candidate_seed": 2026,
+    "bootstrap_seed": 2026,
+    "bootstrap_replicates": 1000,
+    "bootstrap_unit": "video",
+    "confidence_level": 0.95
+  }
+}
