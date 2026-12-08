@@ -1,4 +1,4 @@
-# Decoupled-ID-vos
+# Decoupled-ID-VOS
 
 [简体中文](README.zh-CN.md) · [Reproduction guide](docs/reproduce.md) · [Results](results/ovis/metrics.csv)
 
