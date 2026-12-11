@@ -26,23 +26,6 @@ def _letterbox(image, size, resample, fill):
     return output
 
 
-class RGBSmoke:
-    """Small image-derived feature map for testing the pipeline on a CPU."""
-
-    size = (64, 64)
-    grid = (16, 16)
-    metadata = dict(encoder="rgb-smoke", weights=None, layer="mean RGB and luminance",
-                    input_size=[64, 64], grid=[16, 16], dtype="float32", device="cpu")
-
-    def encode(self, images):
-        result = []
-        for image in images:
-            aligned = _letterbox(image, self.size, Image.Resampling.BILINEAR, (0, 0, 0))
-            rgb = np.asarray(aligned.resize(self.grid, Image.Resampling.BOX), dtype=np.float32) / 255.0
-            result.append(np.concatenate((rgb, 1.0 - rgb.mean(axis=2, keepdims=True)), axis=2))
-        return result
-
-
 class OpenCLIP:
     def __init__(self, weights, device):
         import torch

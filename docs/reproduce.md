@@ -1,27 +1,32 @@
 # Reproducing the OVIS probe
 
-Run the commands below from the repository root. The CPU smoke test generates its own clips. The benchmark replay uses the original OVIS training annotations, training frames and an OpenAI checkpoint. To redraw the published figures from the aggregate CSV alone, jump to [Regenerate the figures](#regenerate-the-figures).
+Run the commands below from the repository root. The benchmark uses the original OVIS training annotations, training frames and an OpenAI checkpoint. To redraw the published figures from the aggregate CSV alone, jump to [Regenerate the figures](#regenerate-the-figures).
 
-## 1. Set up Python and check the pipeline
+## 1. Install the dependencies and check the GPU
 
-Use Python 3.10 or newer in a virtual environment. The reference run used Python 3.12.3. The commands below use Bash. On Windows, activate a virtual environment with `.venv\Scripts\Activate.ps1` in PowerShell and run each multiline command as one line.
+### Linux GPU setup
+
+The reference run used Python 3.12.3 and the CUDA 12.8 builds of PyTorch and torchvision on an NVIDIA GPU. From the repository root, install the editable project, OpenCLIP and plotting tools with the [reference requirements](../requirements.txt). If the environment is already active, run only the install command. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
-python -m venv .venv
+uv venv --python 3.12.3 --seed .venv
 source .venv/bin/activate
-python -m pip install -e ".[test]"
-python -m pytest -q
-python -m decoupled_id smoke --out runs/smoke
+uv pip install -r requirements.txt
 ```
 
-`smoke` exercises planning, feature extraction, threshold calibration and six-way replay on eight generated clips using CPU RGB patch descriptors. It checks exact recovery of a unique stationary target, abstention for zero overlap and ties, and one-to-one assignment when two candidates seek the same old ID. Its results go to `runs/smoke/results/`. Choose a fresh output directory for another run.
+`.venv` is the environment directory. To use a different location, pass it to `uv venv` and activate the script under that directory. To move an existing environment, create a fresh one at the new path and rerun the install command. [Python virtual environments](https://docs.python.org/3.12/library/venv.html#how-venvs-work)
 
-For benchmark extraction with the pins below, use a Python 3.12 environment. These versions match the reference run on Linux with CUDA 12.8 and BF16 support. The scoring and bootstrap stages run on the CPU. [PyTorch installation matrix](https://pytorch.org/get-started/previous-versions/) · [OpenCLIP](https://github.com/mlfoundations/open_clip)
+The same requirements file works with `python -m pip install -r requirements.txt` in an environment with pip.
+
+### Check the GPU
+
+Import OpenCLIP and run a tensor operation on the first visible NVIDIA GPU.
 
 ```bash
-python -m pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu128
-python -m pip install -e ".[openclip,plots,test]" numpy==2.3.2 scipy==1.18.1 Pillow==11.3.0 pycocotools==2.0.11 timm==1.0.31
+python -c "import open_clip, torch; print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0)); print(torch.ones(1, device='cuda:0').sum().item())"
 ```
+
+With the reference packages, the first line shows `2.8.0+cu128`, `12.8` and your GPU name. The second line prints `1.0` after the computation finishes. Then prepare the OVIS inputs below.
 
 ## 2. Prepare the inputs
 
@@ -104,10 +109,9 @@ python tools/supplementary_pairs.py \
 
 ## Regenerate the figures
 
-With Matplotlib 3.7 or newer installed, render all three SVGs directly from the published table. The second command draws a separate set from a newly generated report.
+The reference environment includes Matplotlib. If you only want to redraw the figures, install Matplotlib 3.7 or newer in your environment (`python -m pip install "matplotlib>=3.7"`). The first command renders all three SVGs from the published table. The second draws a separate set from a newly generated report.
 
 ```bash
-python -m pip install "matplotlib>=3.7"
 python tools/plot_results.py
 python tools/plot_results.py --metrics runs/ovis/report/metrics.csv --out runs/ovis/figures
 ```

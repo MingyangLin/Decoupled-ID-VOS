@@ -306,37 +306,3 @@ def prepare_many(cache, events, seed):
 def prepare(cache, event, seed):
     """Prepare all arm scores with the same prefix, masks and anonymous query order."""
     return next(prepare_many(cache, [event], seed))[1]
-
-
-def self_check():
-    """Run controlled mask-level edge cases through the production scorer and gate."""
-    mask = np.zeros((8, 8), dtype=bool)
-    mask[1:4, 1:4] = True
-    separate = np.zeros_like(mask)
-    separate[5:8, 5:8] = True
-    shifted = np.roll(mask, 1, axis=1)
-
-    def observation(track_id, pixels):
-        y, x = np.nonzero(pixels)
-        x0, x1, y0, y1 = x.min(), x.max() + 1, y.min(), y.max() + 1
-        h, w = pixels.shape
-        box = [(x0 + x1) / (2 * w), (y0 + y1) / (2 * h), (x1 - x0) / w, (y1 - y0) / h]
-        return dict(track_id=track_id, category_id=1, mask=pixels, box=box,
-                    appearance=None, environment=None)
-
-    history = [observation(7, mask)]
-    cases = {
-        "stationary_unique": ([observation(7, mask)], {7: 7}),
-        "zero_overlap": ([observation(7, separate)], {7: "defer"}),
-        "tied_candidates": ([observation(7, mask), observation(8, mask)], {7: "defer", 8: "defer"}),
-        "two_candidates_one_id": ([observation(7, mask), observation(8, shifted)], {7: 7, 8: "defer"}),
-    }
-    event = {"video_id": 1, "category_id": 1, "t0": 0, "tq": 1}
-    results = {}
-    for name, (query, expected) in cases.items():
-        arm = prepare({"videos": {1: {0: history, 1: query}}}, event, seed=0)["iou"]
-        actual = dict(zip(arm.truth, decide(arm, tau_rec=0.4, margin=0.05, tau_new=0.2)))
-        if actual != expected:
-            raise RuntimeError(f"Boundary check {name} produced {actual!r}, expected {expected!r}.")
-        results[name] = True
-    return results

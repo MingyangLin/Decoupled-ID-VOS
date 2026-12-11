@@ -147,11 +147,9 @@ def execute(a):
     plan = json.loads(a.plan.read_bytes())
     parent_digest = data.plan_digest(plan)
     paths, sizes = requirements(plan, a.annotations, a.frames.resolve(strict=True))
-    weights = None
-    if a.encoder == "openclip":
-        checkpoint = Path(a.weights)
-        weights = (dict(file=checkpoint.name, sha256=file_hash(checkpoint))
-                   if checkpoint.is_file() else {"tag": a.weights})
+    checkpoint = Path(a.weights)
+    weights = (dict(file=checkpoint.name, sha256=file_hash(checkpoint))
+               if checkpoint.is_file() else {"tag": a.weights})
     config = dict(annotations=plan["annotation_sha256"], full_plan=parent_digest,
                   weights=weights, encoder=a.encoder, device=a.device, batch_size=a.batch_size,
                   workers=a.workers, data_code=file_hash(data.__file__), features_code=file_hash(features.__file__))
@@ -314,8 +312,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for flag in ("annotations", "frames", "plan", "out", "parts-dir"):
         p.add_argument("--"+flag, type=Path, required=True)
-    p.add_argument("--weights", help="same pretrained checkpoint path/tag passed to formal cache")
-    p.add_argument("--encoder", choices=("openclip", "rgb-smoke"), default="openclip")
+    p.add_argument("--weights", required=True, help="pretrained OpenCLIP checkpoint path or tag")
+    p.add_argument("--encoder", choices=("openclip",), default="openclip")
     p.add_argument("--device", default="cuda")
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument("--workers", type=int, default=4)
@@ -328,8 +326,6 @@ def main():
     p.add_argument("--seed", type=int, default=2026)
     p.add_argument("--bootstrap", type=int, default=1000)
     a = p.parse_args()
-    if a.encoder == "openclip" and not a.weights:
-        p.error("formal openclip encoder requires --weights")
     if min(a.batch_size, a.workers, a.shard_videos) < 1 or a.stable_seconds < 2 or a.poll_seconds <= 0:
         p.error("positive batch/worker/shard caps, --stable-seconds >=2, --poll-seconds >0 required")
     execute(a)

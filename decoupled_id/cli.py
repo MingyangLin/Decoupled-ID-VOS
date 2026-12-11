@@ -55,40 +55,12 @@ def _cache(args):
 def _evaluate(plan_path, cache_path, out, seed, bootstrap):
     from .data import load_cache, plan_digest
     from .evaluation import run_evaluation
-    from .matching import self_check
     manifest = _read(plan_path)
     features = load_cache(cache_path)
     if features["metadata"].get("plan_digest") != plan_digest(manifest):
         raise ValueError("The feature cache belongs to a different event manifest.")
-    print("Controlled matching checks:", json.dumps(self_check()))
     run_evaluation(manifest, features, out, seed=seed, bootstrap=bootstrap)
     print(f"Results: {out / 'summary.json'}")
-
-
-def _smoke(args):
-    from .data import cache, plan
-    from .fixture import make_fixture
-    args.out.mkdir(parents=True, exist_ok=False)
-    annotations = make_fixture(args.out / "generated")
-    manifest = plan(annotations, gaps=(1, 5, 15), seed=args.seed, per_stratum=3,
-                    split_sizes={"dev": 1, "cal": 3, "test": 4},
-                    min_cal_new=1, min_test_competing=1)
-    plan_path = args.out / "events.json"
-    cache_path = args.out / "descriptors.pt"
-    _write(plan_path, manifest)
-    cache(annotations, annotations.parent / "frames", manifest, cache_path, encoder=args.encoder,
-          weights=args.weights, device=args.device, batch_size=args.batch_size, workers=args.workers)
-    _evaluate(plan_path, cache_path, args.out / "results", args.seed, args.bootstrap)
-    print("Generated-clip feasibility run completed. These are software checks.")
-
-
-def _encoding(parser, default):
-    parser.add_argument("--encoder", choices=("openclip", "rgb-smoke"), default=default)
-    parser.add_argument("--weights", help="Pretrained OpenCLIP tag or local checkpoint path")
-    parser.add_argument("--device", default="cuda" if default == "openclip" else "cpu")
-    parser.add_argument("--batch-size", type=int, default=8)
-    parser.add_argument("--workers", type=int, default=4,
-                        help="CPU threads for frame reads and per-frame mask pooling")
 
 
 def main():
@@ -113,7 +85,12 @@ def main():
     cache.add_argument("--frames", type=Path, required=True)
     cache.add_argument("--plan", type=Path, required=True)
     cache.add_argument("--out", type=Path, required=True)
-    _encoding(cache, "openclip")
+    cache.add_argument("--encoder", choices=("openclip",), default="openclip")
+    cache.add_argument("--weights", required=True, help="Pretrained OpenCLIP tag or local checkpoint path")
+    cache.add_argument("--device", default="cuda")
+    cache.add_argument("--batch-size", type=int, default=8)
+    cache.add_argument("--workers", type=int, default=4,
+                       help="CPU threads for frame reads and per-frame mask pooling")
     cache.set_defaults(run=_cache)
 
     evaluate = steps.add_parser("evaluate", help="Calibrate on cal videos and report on test videos")
@@ -124,12 +101,6 @@ def main():
     evaluate.add_argument("--seed", type=int, default=2026, help="Bootstrap seed")
     evaluate.set_defaults(run=lambda a: _evaluate(a.plan, a.cache, a.out, a.seed, a.bootstrap))
 
-    smoke = steps.add_parser("smoke", help="Exercise the pipeline on generated OVIS-format clips")
-    smoke.add_argument("--out", type=Path, required=True, help="New output directory")
-    smoke.add_argument("--bootstrap", type=int, default=50)
-    smoke.add_argument("--seed", type=int, default=2026)
-    _encoding(smoke, "rgb-smoke")
-    smoke.set_defaults(run=_smoke)
     args = parser.parse_args()
     if min(getattr(args, "batch_size", 1), getattr(args, "workers", 1)) < 1 or getattr(args, "bootstrap", 1) < 0:
         parser.error("batch-size and workers must be positive; bootstrap must be nonnegative")

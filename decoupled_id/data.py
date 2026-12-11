@@ -335,19 +335,16 @@ def cache(annotations, frames, plan, output, *, encoder="openclip", weights=None
     """Extract descriptors for unique prefix/query frames. Commit the file only on success."""
     import torch
     from concurrent.futures import ThreadPoolExecutor
-    from .features import RGBSmoke, OpenCLIP, content_mask, descriptors
+    from .features import OpenCLIP, content_mask, descriptors
 
     digest, videos, tracks = _read_source(annotations)
     if digest != plan.get("annotation_sha256"):
         raise ValueError("annotation SHA-256 differs from the event plan")
     if min(batch_size, workers) <= 0:
         raise ValueError("batch_size and workers must be positive")
-    if encoder == "rgb-smoke":
-        model = RGBSmoke()
-    elif encoder == "openclip":
-        model = OpenCLIP(weights, device)
-    else:
+    if encoder != "openclip":
         raise ValueError(f"unknown encoder {encoder}")
+    model = OpenCLIP(weights, device)
     root = Path(frames).resolve(strict=True)
     prefix, queries = {}, defaultdict(set)
     for event in plan["events"]:
@@ -385,7 +382,7 @@ def cache(annotations, frames, plan, output, *, encoder="openclip", weights=None
         return records
 
     used_workers = min(batch_size, workers, max(1, len(keys)))
-    uses_cuda = encoder == "openclip" and model.device.type == "cuda"
+    uses_cuda = model.device.type == "cuda"
     if uses_cuda:
         torch.cuda.synchronize(model.device)
         torch.cuda.reset_peak_memory_stats(model.device)

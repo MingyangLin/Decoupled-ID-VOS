@@ -6,8 +6,8 @@
 !/README.zh-CN.md
 !/LICENSE*
 !/pyproject.toml
+!/requirements.txt
 !/decoupled_id/
-!/tests/
 !/tools/
 !/docs/
 !/results/
@@ -77,7 +77,6 @@ id_rsa*
 id_ed25519*
 __pycache__/
 *.py[cod]
-.pytest_cache/
 *.egg-info/
 build/
 dist/

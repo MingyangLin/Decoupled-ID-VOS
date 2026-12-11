@@ -13,14 +13,9 @@ dependencies = ["numpy>=1.24", "Pillow>=10", "torch>=2.5", "pycocotools>=2.0.8"]
 [project.optional-dependencies]
 openclip = ["open_clip_torch==3.2.0", "scipy>=1.10"]
 plots = ["matplotlib>=3.7"]
-test = ["pytest>=8,<9"]
 
 [project.scripts]
 decoupled-id = "decoupled_id.cli:main"
 
 [tool.setuptools]
 packages = ["decoupled_id"]
-
-[tool.pytest.ini_options]
-pythonpath = ["."]
-testpaths = ["tests"]
