@@ -1,6 +1,8 @@
-# Reproducing the OVIS probe
+# Reproducing Experiment A · Category-guided ID recovery on OVIS
 
-Run the commands below from the repository root. The benchmark uses the original OVIS training annotations, training frames and an OpenAI checkpoint. To redraw the published figures from the aggregate CSV alone, jump to [Regenerate the figures](#regenerate-the-figures).
+Run the commands from the repository root. In [Experiment A](../decoupled_id/A/history.py), each query mask can recover only an ID previously observed in the same video and category. The published tables and figures report this experiment.
+
+If you already have the verified event manifest and its descriptor cache, go to [Run Experiment A](#run-experiment-a). To redraw the published figures from the aggregate CSV alone, go to [Regenerate the figures](#regenerate-the-figures).
 
 ## 1. Install the dependencies and check the GPU
 
@@ -30,23 +32,39 @@ With the reference packages, the first line shows `2.8.0+cu128`, `12.8` and your
 
 ## 2. Prepare the inputs
 
-Download the **training** frames and original `annotations_train.json` from the OVIS authors. Keep the frame names, sizes and ordering from `videos[].file_names`. Download the `ViT-L/14` checkpoint listed by OpenAI. The loader recognizes the verified checkpoint and strictly loads its visual weights into OpenCLIP's `ViT-L-14-quickgelu` model. [OVIS authors’ dataset downloads](https://songbai.site/datasets/) · [OpenAI checkpoint registry](https://github.com/openai/CLIP/blob/main/clip/clip.py)
+Download these three files. All video splits in the pilot come from **OVIS train**.
+
+| File | Size |
+| --- | ---: |
+| [annotations_train.json](https://drive.google.com/file/d/1gIPS-LGJLNhWc4_QGBTGAcSDMtVOaixk/view?usp=drivesdk) | 276.57 MB |
+| [train.zip](https://drive.google.com/file/d/11DPalTyrI2OdrDai7pG45gn3W10P1XO5/view?usp=drivesdk) | 9.77 GB |
+| [ViT-L-14.pt](https://openaipublic.azureedge.net/clip/models/b8cca3fd41ae0c99ba7e8951adf17d267cdb84cd88be6f7c2e0eca1737a03836/ViT-L-14.pt) | 932.77 MB |
 
 ```text
-.local-assets/
-├── ViT-L-14.pt
-└── ovis/
-    ├── annotations_train.json
-    └── train/
-        └── <video directory>/<frame file>
+Decoupled-ID-VOS/
+└── .local-assets/
+    ├── ViT-L-14.pt
+    └── ovis/
+        ├── annotations_train.json
+        ├── train.zip
+        └── train/                  # extracted frames
+            └── <video directory>/
+                └── <frame file>.jpg
 ```
 
-| Input | Reference SHA-256 |
-| --- | --- |
-| Original annotation JSON bytes | `1ccf36821df2f2794428f4684dc56ac33f75919172b19e7d3875a64ffad48c38` |
-| OpenAI ViT-L/14 checkpoint bytes | `b8cca3fd41ae0c99ba7e8951adf17d267cdb84cd88be6f7c2e0eca1737a03836` |
+Run this check from the repository root. Once all three files report `OK`, extract `train.zip` so the frames follow the layout above.
+
+```bash
+sha256sum -c <<'EOF'
+1ccf36821df2f2794428f4684dc56ac33f75919172b19e7d3875a64ffad48c38  .local-assets/ovis/annotations_train.json
+7f96d610db02ec28e8b547c291012114d7999ceaef8f455d3f05bc18c11f28f2  .local-assets/ovis/train.zip
+b8cca3fd41ae0c99ba7e8951adf17d267cdb84cd88be6f7c2e0eca1737a03836  .local-assets/ViT-L-14.pt
+EOF
+```
 
 ## 3. Lock the event manifest
+
+Run `plan` once. If `runs/ovis/events.json` already exists, check its digest below before reusing it.
 
 ```bash
 python -m decoupled_id plan \
@@ -66,7 +84,9 @@ python -c "import json; from pathlib import Path; from decoupled_id.data import 
 
 ## 4. Extract frozen descriptors and replay the test
 
-The reference extraction batched 32 images with 12 CPU workers and wrote resumable shards of up to eight videos. The commands assume the frames are already available. Leave `runs/ovis/report` new or empty.
+### Cache the observations
+
+The cache stores every visible instance in each required frame. The evaluator selects the historical IDs at replay time. The reference extraction batched 32 images with 12 CPU workers and wrote resumable shards of up to eight videos.
 
 ```bash
 export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=4
@@ -75,21 +95,38 @@ python tools/cache_as_ready.py \
   --frames .local-assets/ovis/train --plan runs/ovis/events.json \
   --weights .local-assets/ViT-L-14.pt --device cuda --batch-size 32 --workers 12 \
   --shard-videos 8 --parts-dir runs/ovis/shards --out runs/ovis/descriptors.pt
-python -m decoupled_id evaluate \
-  --plan runs/ovis/events.json --cache runs/ovis/descriptors.pt \
-  --bootstrap 1000 --seed 2026 --out runs/ovis/report
 ```
 
 The sharded extractor verifies frame availability, dimensions, annotation and plan fingerprints, checkpoint identity and shard coverage. Resume an interrupted extraction with the same arguments and inputs. The standalone `python -m decoupled_id cache --help` entry point uses the same feature code for a single pass.
 
 The reference encoder used 224 × 224 letterboxed inputs, a 16 × 16 patch grid, and the final post-layer-norm visual features before projection. CUDA used BF16, with the pooled descriptors stored in float32. Expect **8,404 frames**, **41,834 masks**, **0 missing appearance** and **58 missing environment descriptors**. A GPU without BF16 support uses FP16. Different arithmetic, library versions or batch shapes can affect scores near a decision threshold.
 
+### Run Experiment A
+
+Use the manifest and cache from the same run. Choose a new or empty report directory. The command explicitly selects the default, `--experiment A`.
+
+```bash
+python -m decoupled_id evaluate --experiment A \
+  --plan runs/ovis/events.json --cache runs/ovis/descriptors.pt \
+  --bootstrap 1000 --seed 2026 --out runs/ovis/report
+```
+
+For a single extraction and evaluation command, append `--evaluate-out runs/ovis/report --experiment A` to the `cache_as_ready.py` command above. It runs the evaluation after merging the shards. Skip the separate `evaluate` command in that case.
+
 For each group, the evaluator selects its recovery threshold and top-score margin on the calibration videos under a 10% empirical new-to-old claim cap. It then selects a new-ID threshold under a 10% old-to-new error cap. Note that greedy video selection for `min_cal_new=30` concentrates 34 of the 66 calibration new-candidate appearances in a single video (`video_id=273`, and 46/66 across two videos), so single-point calibrated thresholds should be interpreted alongside the published counts and intervals. The test replay uses these locked thresholds and 1,000 paired video bootstrap draws. See the measured settings for group thresholds and structural parameters. [Reference settings](../results/ovis/settings.json)
 
 ## 5. Check the outputs
 
-| Check | Reference value |
+Check the experiment label and event counts in the new report before comparing metrics.
+
+```bash
+python -c "import json; from pathlib import Path; r = json.loads(Path('runs/ovis/report/summary.json').read_bytes()); print(r['experiment'], r['split_events'])"
+```
+
+| Check | Experiment A reference |
 | --- | --- |
+| `experiment` in the new `summary.json` and `calibration.json` | `A` |
+| `split_events` in `summary.json` | `dev=45`, `cal=432`, `test=1224` |
 | Calibration status | `ok` for each of the six groups |
 | Test events at gaps 1 / 5 / 15 | 409 / 409 / 406 |
 | Returning-old / genuinely new candidate appearances | 3,940 / 62 |
@@ -109,7 +146,7 @@ python tools/supplementary_pairs.py \
 
 ## Regenerate the figures
 
-The reference environment includes Matplotlib. If you only want to redraw the figures, install Matplotlib 3.7 or newer in your environment (`python -m pip install "matplotlib>=3.7"`). The first command renders all three SVGs from the published table. The second draws a separate set from a newly generated report.
+The reference environment includes Matplotlib. If you only want to redraw the figures, install Matplotlib 3.7 or newer in your environment (`python -m pip install "matplotlib>=3.7"`). The first command redraws the three tracked SVGs from the published Experiment A table. The second writes a separate set from your own report. Choose the command that matches your input.
 
 ```bash
 python tools/plot_results.py
@@ -117,3 +154,26 @@ python tools/plot_results.py --metrics runs/ovis/report/metrics.csv --out runs/o
 ```
 
 The figures report return-frame decisions under ground-truth identity histories and category-matched mask candidates. Raw frames, annotations, model weights and per-instance caches remain local inputs and outputs of the reproduction procedure.
+
+<!--
+## Experiment B · Category-agnostic ID recovery (planned)
+
+Reuse the same events and descriptors. The [history filter](../decoupled_id/B/history.py) admits every ID observed in the video through the event's history cutoff. Query masks, their shuffle order and the cached descriptors stay fixed. This comparison isolates the history filter. Matching every mask in a frame jointly would require a different query protocol.
+
+Use a separate output directory and rerun calibration on the same calibration videos.
+
+```bash
+python -m decoupled_id evaluate --experiment B \
+  --plan runs/ovis/events.json --cache runs/ovis/descriptors.pt \
+  --bootstrap 1000 --seed 2026 --out runs/ovis/B/report
+```
+
+For a fresh extraction with automatic evaluation, use `--evaluate-out runs/ovis/B/report --experiment B` on the cache command instead. Verify that both report JSON files identify experiment `B` and that the split counts match A. B has no published reference scores. Pair decisions by method, video, category, history cutoff, query step and ground-truth track ID, since row order can differ.
+
+```bash
+python tools/supplementary_pairs.py \
+  --plan runs/ovis/events.json --candidates runs/ovis/B/report/candidates.csv \
+  --out runs/ovis/B/supplementary_pairs.csv
+python tools/plot_results.py --metrics runs/ovis/B/report/metrics.csv --out runs/ovis/B/figures
+```
+-->

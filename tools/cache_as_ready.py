@@ -1,4 +1,4 @@
-"""Encode complete OVIS clips as they arrive, using the unmodified project cache/evaluate."""
+"""Cache complete OVIS clips as they arrive and optionally evaluate the merged cache."""
 import argparse
 from collections import Counter, defaultdict
 from contextlib import contextmanager
@@ -16,7 +16,7 @@ import torch
 
 if (Path.cwd() / "decoupled_id" / "data.py").is_file():
     sys.path.insert(0, str(Path.cwd()))
-from decoupled_id import data, features
+from decoupled_id import data, features, matching
 
 ImageFile.LOAD_TRUNCATED_IMAGES = False
 
@@ -303,7 +303,8 @@ def run(a, plan, parent_digest, paths, sizes, config, parts):
     log(f"merged {totals['frames']} frames, {len(videos)} videos into {a.out}")
     del videos, raw
     if a.evaluate_out:
-        subprocess.run([sys.executable, "-m", "decoupled_id", "evaluate", "--plan", str(a.plan),
+        subprocess.run([sys.executable, "-m", "decoupled_id", "evaluate",
+                        "--experiment", a.experiment, "--plan", str(a.plan),
                         "--cache", str(a.out), "--out", str(a.evaluate_out), "--seed", str(a.seed),
                         "--bootstrap", str(a.bootstrap)], check=True)
 
@@ -322,7 +323,9 @@ def main():
     p.add_argument("--poll-seconds", type=float, default=2)
     p.add_argument("--idle-timeout", type=float, default=3600, help="without a completed video shard; 0 disables")
     p.add_argument("--frames-ready", type=Path, help="optional upstream completion marker before final merge/evaluate")
-    p.add_argument("--evaluate-out", type=Path, help="optionally run original evaluate CLI after merge")
+    p.add_argument("--evaluate-out", type=Path, help="run evaluation after merging shards into a cache")
+    p.add_argument("--experiment", choices=matching.EXPERIMENTS, default="A",
+                   help="experiment for --evaluate-out (default: A). Does not change cached descriptors")
     p.add_argument("--seed", type=int, default=2026)
     p.add_argument("--bootstrap", type=int, default=1000)
     a = p.parse_args()

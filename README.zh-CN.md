@@ -18,9 +18,24 @@
 
 ## OVIS 预实验设计
 
-为了检验这些线索能否在停更后找回原 ID，我使用了 OVIS 的实例掩码和跨帧身份标注。每个事件选取一条视频、一个类别和两个标注帧。我用真值轨迹建立截至第一帧的身份历史，冻结 1、5 或 15 个标注步，再将返回帧中该类别所有可见实例的掩码打乱并隐藏 ID。各方法在相同候选上各判一次。人工停更期间，目标可能一直可见。
+### 实验 A · 类别引导的身份恢复（Category-guided ID recovery）
 
-我从 OVIS 训练集抽取 133 条视频，按视频划分为开发集 3 条、校准集 30 条和测试集 100 条。抽样保留了同类竞争场景和新出现的同类个体，测试集共 1,224 个事件。对于使用外观的五组方法，我通过 OpenCLIP 用同一个冻结的 OpenAI ViT-L/14 编码器提取特征。我在掩码内部汇聚 patch 特征以描述外观，并从外围环带中剔除所有可见同类的掩码。我分别为每组校准阈值，先将新同类冒领旧 ID 的比例限制在 10% 以内，再将旧个体误建新 ID 的比例限制在 10% 以内。这两项都是校准集上的经验上限。[运行配置](results/ovis/settings.json) · [OVIS 数据集](https://ovis-workshop.github.io/)
+我用 OVIS 的实例掩码和跨帧身份标注，检验跟踪器在停更后能否找回目标的原 ID。每个事件只涉及一条视频中的一个类别。我用真实类别标注将检索范围限定为同类目标的历史 ID。从视频开头到标注帧 $t_0$（含），我逐帧累积该类别的身份历史，随后冻结历史，在 1、5 或 15 个标注步后的 $t_q$ 帧查询。停更期间，目标可能一直可见。在 $t_q$ 帧，我打乱该类别所有可见实例的掩码顺序并隐藏 ID。六种方法对同一批候选掩码各判一次。
+
+我将 OVIS 训练集中的 133 条视频划分为互不重叠的三组，其中 3 条留作开发，30 条用于校准各方法的决策阈值，100 条用于测试。测试集共 1,224 个事件，涵盖多个同类个体竞争旧 ID、新同类个体出现等场景。对于使用外观的五种方法，我通过 OpenCLIP 调用冻结的 OpenAI ViT-L/14 编码器，计算共享特征图 $F_t$。
+
+为了让六种方法基于相同的历史观测进行比较，我为每个真实 ID 维护一条 [`_Track`](decoupled_id/matching.py#L82) 记录，逐帧更新至 $t_0$。各方法打分时只使用下表列出的信息。每条记录保留末次观测的掩码、最近两个有效边界框和最近一个有效环境描述子。对于外观，我并行维护两种记忆。FIFO 队列保留最近六个有效描述子，满时淘汰最早的一项。[原型库](decoupled_id/matching.py#L55)最多保留六个外观原型，拒绝与已有原型相似度过低的观测，将高度相似的观测加权融入最接近的原型。若新观测需要单独存储而原型库已满，我先合并最相似的两个已有原型，再写入新观测。
+
+我用首个有效外观描述子初始化每个原型库。对于后续观测，我计算它与最近原型的相似度 $r=(1+\max_p\cos(f_{\mathrm{id}},p))/2$。当 $r\le 0.55$ 时，我跳过此次更新。当 $0.55<r\le 0.95$ 时，我新增一个原型。当 $r>0.95$ 时，我将最近原型与新观测按 80% 和 20% 加权平均，再归一化。到了查询帧 $t_q$，我使用[为各方法单独校准的决策阈值](results/ovis/settings.json)。查询掩码 $i$ 要恢复历史 ID $j$，匹配分数 $S_{ij}$ 必须达到 $\tau_{\mathrm{rec}}$，并且在两个方向上都至少领先 $\delta>0$。按行看，同一掩码匹配其他 ID 的最高分必须低于它。按列看，其他掩码匹配同一 ID 的最高分也必须低于它。这一双向检查保证匹配一一对应。某个方向没有竞争者时，该方向不设限制（$\max\varnothing=-\infty$）。如果[符合新建条件的掩码](decoupled_id/matching.py#L175)满足 $\max_j S_{ij}<\tau_{\mathrm{new}}$，我就为它分配新 ID，其中 $\tau_{\mathrm{new}}<\tau_{\mathrm{rec}}$。其余情况暂缓判定。
+
+$$
+\begin{aligned}
+\Delta_{ij} &= S_{ij} - \max\!\left\{\max_{k\ne j} S_{ik},\ \max_{\ell\ne i} S_{\ell j}\right\},\\
+\mathrm{Recover}(i,j) &\iff S_{ij}\ge \tau_{\mathrm{rec}} \ \land\ \Delta_{ij}\ge\delta .
+\end{aligned}
+$$
+
+数据准备、阈值校准和运行命令见[复现指南](docs/reproduce.md)。
 
 | 方法 | 返回时使用的信息 |
 | --- | --- |
@@ -30,6 +45,37 @@
 | `diversity` | 与最多六个外观原型比较，取最高分。更新时可以拒写、求平均或合并 |
 | `fixed` | 使用相同的多样性原型库，按固定权重加入预测框几何与最近一次有效背景环带的外观 |
 | `decay` | 使用相同三路线索，几何与环带的权重分别随距其上次有效观测的时间而衰减 |
+
+<!--
+### 实验 B · 不限类别的身份恢复（Category-agnostic ID recovery，计划中）
+
+恢复身份在多大程度上依赖已知的目标类别？我将沿用实验 A 的视频划分、事件窗口、
+打乱顺序后的查询掩码、缓存描述子和六种方法。检索时，我会纳入同一视频中截至 $t_0$
+出现过的所有类别的 ID，仍为每个 ID 单独维护记忆。这个对照只改变历史 ID 的筛选规则。
+查询集合和缓存的环境特征仍沿用原有的类别标注。
+
+我将按相同流程分别校准两个实验，在相同的查询掩码上配对比较身份恢复率和新目标冒领
+旧 ID 的比例，区分同类错绑和跨类错绑，并按视频成组重采样估计配对差异的区间。
+
+按已锁定的标注统计，测试集中有 34 条多类别视频。1,224 个事件中有 599 个的检索范围
+扩大，其中 555 个有查询掩码，包含 1,459 次旧目标返回和 35 次新目标出现。我将分别报告
+全测试集和这 555 个事件的结果。以上为标注统计。若将整帧所有类别的掩码同时送入匹配器，
+查询集合也会改变，需另设实验。
+-->
+
+<!--
+### 实验 C · 接入 SAM 3 后的跨提示词身份恢复（计划中）
+
+当提示词从“猫”改为“黑猫”，再切回“猫”时，跟踪器能否让白猫恢复原 ID，同时给新出现的猫分配新 ID？
+
+我将冻结 SAM 3 的权重，在相同视频中按相同时间表切换提示词，对比原生跟踪器和接入所提记忆子系统的版本。
+在接入记忆子系统的版本中，当白猫不再符合提示词时，我会释放它的 L1 像素缓存，在 L2 中保留它的 ID 和可信状态。
+当提示词再次扩大范围时，我会用每个预测掩码和 SAM 3 的共享特征图提取 $s_t$。若匹配器能可靠地匹配到休眠记录，
+就恢复对应的 ID 并重建 L1。真实掩码和 ID 仅用于评估。
+
+我将统计可见的返回目标恢复原 ID 的比例和新目标误用旧 ID 的比例，区分漏检和身份错绑，
+并比较从提示词切回到正确恢复身份的延迟及峰值显存占用。
+-->
 
 ## 实验结果
 
@@ -87,7 +133,7 @@ source .venv/bin/activate
 uv pip install -r requirements.txt
 ~~~
 
-确认 PyTorch 能在 GPU 上执行计算后，准备 OVIS 训练集标注、对应图像和 OpenAI ViT-L/14 检查点。复现指南给出了数据目录、权重标识，以及 `plan`、`cache`、`evaluate` 三个阶段的命令。[GPU 检查](docs/reproduce.md#check-the-gpu) · [OVIS 输入与运行步骤](docs/reproduce.md#2-prepare-the-inputs) · [OpenAI 检查点](https://github.com/openai/CLIP/blob/main/clip/clip.py) · [OpenCLIP](https://github.com/mlfoundations/open_clip)
+确认 PyTorch 能在 GPU 上执行计算后，准备 OVIS 训练集标注、对应图像和 OpenAI ViT-L/14 检查点。复现指南给出了数据目录、权重校验方法及 `plan` 和 `cache` 的运行步骤。使用 `evaluate --experiment A` [复现实验 A](docs/reproduce.md#run-experiment-a) 的公开结果。[GPU 检查](docs/reproduce.md#check-the-gpu) · [OVIS 输入与运行步骤](docs/reproduce.md#2-prepare-the-inputs) · [下载 ViT-L-14.pt](https://openaipublic.azureedge.net/clip/models/b8cca3fd41ae0c99ba7e8951adf17d267cdb84cd88be6f7c2e0eca1737a03836/ViT-L-14.pt) · [OpenCLIP](https://github.com/mlfoundations/open_clip)
 
 使用仓库自带的结果表即可重绘三幅图。[不同间隔下的恢复率](results/ovis/figures/recovery_by_gap.svg) · [绘图代码](tools/plot_results.py)
 
@@ -101,7 +147,8 @@ python tools/plot_results.py
 | --- | --- | --- |
 | 锁定事件 | [data.py](decoupled_id/data.py) | 读取 OVIS 标注，将视频划分和返回事件写入 `events.json`。 |
 | 缓存观测 | [features.py](decoupled_id/features.py)、[data.py](decoupled_id/data.py) | 对图像和掩码使用相同的缩放与填充。每个所需帧编码一次，分别汇聚前景和环带内的 patch 特征，缓存实例描述子、掩码与边界框。 |
-| 身份匹配 | [matching.py](decoupled_id/matching.py) | 从共同历史构建各组记忆，对候选与旧 ID 配对打分，并执行一对一分配。 |
+| 筛选历史 | [实验 A](decoupled_id/A/history.py) | 按视频和类别对事件分组，只纳入截至 $t_0$ 的同类别观测。 |
+| 身份匹配 | [matching.py](decoupled_id/matching.py) | 构建各组记忆，对候选与旧 ID 配对打分，并执行一对一分配。 |
 | 评分 | [evaluation.py](decoupled_id/evaluation.py) | 在校准集选择阈值，在测试事件上回放六种方法，按视频成组重采样估计区间。 |
 
 上述阶段通过[命令行入口](decoupled_id/cli.py)串联。

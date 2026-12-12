@@ -18,7 +18,7 @@ from .data import plan_digest
 RECOVERY_GRID = (0.05, 0.15, 0.30, 0.50, 0.65, 0.75, 0.82, 0.88, 0.92, 0.96, 0.99, 1.0)
 MARGIN_GRID = (0.005, 0.02, 0.05, 0.10)
 NEW_GRID = (0.0, 0.05, 0.15, 0.30, 0.50, 0.65, 0.75, 0.82, 0.88, 0.92, 0.96)
-GROUPS = ("iou", "last", "fifo", "diversity", "fixed", "decay")
+GROUPS = matching.GROUPS
 PAIRS = (("diversity", "fifo"), ("decay", "fixed"))
 
 # The first four bins partition old returns. The next three partition new
@@ -156,7 +156,9 @@ def _observed_slices(event, prepared, shared):
     visibility = "old_visible" if truth & old else "all_old_absent"
     if len(truth) >= 2:
         result.extend(("competition", f"competition/gap={gap}", f"competition/{visibility}"))
-    if truth - old and old - truth:
+    # Keep the original event strata. Extra off-category IDs in B cannot
+    # turn a new arrival into a same-category replacement.
+    if event.get("replacement", bool(truth - old and old - truth)):
         result.extend(("replacement", f"replacement/{visibility}"))
     return result
 
@@ -166,7 +168,7 @@ CANDIDATE_FIELDS = ("group", "video_id", "category_id", "t0", "tq", "gap", "trut
                     "relative_displacement", "previous_mask_iou")
 
 
-def _score_test(events, cache, locked, candidate_seed, folder):
+def _score_test(events, cache, locked, candidate_seed, folder, *, experiment):
     # Per stratum and video, last column counts events once for each arm.
     by_video = defaultdict(lambda: defaultdict(lambda: np.zeros((len(GROUPS), len(BINS) + 1),
                                                                   dtype=np.int64)))
@@ -181,7 +183,7 @@ def _score_test(events, cache, locked, candidate_seed, folder):
     with (folder / "candidates.csv").open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=CANDIDATE_FIELDS)
         writer.writeheader()
-        for event, groups in matching.prepare_many(cache, events, candidate_seed):
+        for event, groups in matching.prepare_many(cache, events, candidate_seed, experiment=experiment):
             p0 = groups["fixed"]
             for j, tid in enumerate(p0.truth):
                 for i, old_id in enumerate(p0.old_ids):
@@ -344,9 +346,11 @@ def _plot(rows, path):
     path.write_text("\n".join(parts) + "\n", encoding="utf-8")
 
 
-def run_evaluation(plan, cache, output: Path, *, seed, bootstrap):
+def run_evaluation(plan, cache, output: Path, *, seed, bootstrap, experiment="A"):
     """Calibrate and publish a complete report into a new or empty directory."""
     output = Path(output)
+    if experiment not in matching.EXPERIMENTS:
+        raise ValueError(f"Unknown experiment: {experiment}")
     if bootstrap < 0 or seed < 0:
         raise ValueError("seed and bootstrap must be nonnegative")
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
@@ -358,17 +362,18 @@ def run_evaluation(plan, cache, output: Path, *, seed, bootstrap):
         folder = Path(scratch) / "report"
         folder.mkdir()
         preparations = defaultdict(list)
-        for _, groups in matching.prepare_many(cache, partitions["cal"], candidate_seed):
+        for _, groups in matching.prepare_many(cache, partitions["cal"], candidate_seed, experiment=experiment):
             for group in GROUPS:
                 preparations[group].append(groups[group])
         locked = {group: calibrate(preparations[group]) for group in GROUPS}
         fingerprint = plan_digest(plan)
-        _json(folder / "calibration.json", dict(plan_sha256=fingerprint, candidate_seed=candidate_seed,
-              bootstrap_seed=seed, cap=0.1,
+        _json(folder / "calibration.json", dict(experiment=experiment, plan_sha256=fingerprint,
+              candidate_seed=candidate_seed, bootstrap_seed=seed, cap=0.1,
               candidate_grid=dict(tau_rec=RECOVERY_GRID, margin=MARGIN_GRID, tau_new=NEW_GRID),
               structure=matching.STRUCTURE_DEFAULTS, groups=locked))
         del preparations
-        by_video = _score_test(partitions["test"], cache, locked, candidate_seed, folder)
+        by_video = _score_test(partitions["test"], cache, locked, candidate_seed, folder,
+                               experiment=experiment)
         active = {g for g in GROUPS if locked[g]["thresholds"] is not None}
         rows, pairs = _tables(by_video, active, bootstrap, seed)
         _csv(folder / "metrics.csv", rows,
@@ -379,7 +384,7 @@ def run_evaluation(plan, cache, output: Path, *, seed, bootstrap):
               "numerator_a", "denominator_a", "numerator_b", "denominator_b", "difference",
               "ci_low", "ci_high", "valid_draws"))
         _plot(rows, folder / "recovery.svg")
-        summary = dict(plan_sha256=fingerprint, candidate_seed=candidate_seed,
+        summary = dict(experiment=experiment, plan_sha256=fingerprint, candidate_seed=candidate_seed,
                        bootstrap_seed=seed, bootstrap=bootstrap,
                        cache_metadata=cache.get("metadata", {}),
                        test_events_by_gap={gap: sum(e["gap"] == gap for e in partitions["test"])

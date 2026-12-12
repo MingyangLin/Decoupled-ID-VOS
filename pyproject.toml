@@ -17,5 +17,6 @@ plots = ["matplotlib>=3.7"]
 [project.scripts]
 decoupled-id = "decoupled_id.cli:main"
 
-[tool.setuptools]
-packages = ["decoupled_id"]
+[tool.setuptools.packages.find]
+include = ["decoupled_id", "decoupled_id.*"]
+namespaces = false

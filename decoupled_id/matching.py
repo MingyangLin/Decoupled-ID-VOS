@@ -10,9 +10,12 @@ from itertools import groupby
 
 import numpy as np
 
+from .A import history as guided
+from .B import history as agnostic
 from .data import mask_iou
 
 
+EXPERIMENTS = {"A": guided, "B": agnostic}
 GROUPS = ("iou", "last", "fifo", "diversity", "fixed", "decay")
 # Gallery capacity is per identity. Ages and decay constants use annotated steps.
 STRUCTURE_DEFAULTS = {
@@ -211,6 +214,7 @@ def decide(prepared, tau_rec, margin, tau_new):
 
 
 def _query_rows(frame, event, seed):
+    """Keep the manifest's query cohort and shuffle identical across experiments."""
     observations = [entry for entry in frame if entry["category_id"] == event["category_id"]]
     key = tuple(event[k] for k in ("video_id", "category_id", "t0", "tq"))
     random.Random(f"{seed}:{key}").shuffle(observations)
@@ -272,16 +276,19 @@ def _score_event(tracks, frame, event, seed):
     }
 
 
-def prepare_many(cache, events, seed):
-    """Replay each shared video/category prefix once, never through a gap."""
+def prepare_many(cache, events, seed, *, experiment="A"):
+    """Replay each history in time order, never updating through the current gap."""
+    history = EXPERIMENTS[experiment]
+
     def order(e):
-        return (e["video_id"], e["category_id"], e["t0"], e["tq"])
-    ordered = sorted(events, key=order)
-    for (video_id, category_id), family in groupby(ordered, key=lambda e: order(e)[:2]):
-        frames = cache["videos"][video_id]
+        # B shares a prefix across query categories, so time must come first within a video.
+        return history.group_key(e), e["t0"], e["tq"], e["category_id"]
+
+    for _, family in groupby(sorted(events, key=order), key=history.group_key):
         tracks = {}
         next_step = 0
         for event in family:
+            frames = cache["videos"][event["video_id"]]
             t0, tq = event["t0"], event["tq"]
             if not 0 <= t0 < tq:
                 raise ValueError("Expected 0 <= last registered step < query step.")
@@ -289,9 +296,7 @@ def prepare_many(cache, events, seed):
             # legitimately include that same frame within their specified prefix.
             for step in range(next_step, t0 + 1):
                 seen = set()
-                for observation in frames[step]:
-                    if observation["category_id"] != category_id:
-                        continue
+                for observation in history.observations(frames[step], event):
                     old = int(observation["track_id"])
                     if old in seen:
                         raise ValueError("Duplicate track annotations in a historical frame.")
@@ -303,6 +308,6 @@ def prepare_many(cache, events, seed):
             yield event, _score_event(tracks, frames[tq], event, seed)
 
 
-def prepare(cache, event, seed):
+def prepare(cache, event, seed, *, experiment="A"):
     """Prepare all arm scores with the same prefix, masks and anonymous query order."""
-    return next(prepare_many(cache, [event], seed))[1]
+    return next(prepare_many(cache, [event], seed, experiment=experiment))[1]

@@ -52,18 +52,20 @@ def _cache(args):
     print(f"Feature cache: {args.out}")
 
 
-def _evaluate(plan_path, cache_path, out, seed, bootstrap):
+def _evaluate(plan_path, cache_path, out, seed, bootstrap, *, experiment="A"):
     from .data import load_cache, plan_digest
     from .evaluation import run_evaluation
     manifest = _read(plan_path)
     features = load_cache(cache_path)
     if features["metadata"].get("plan_digest") != plan_digest(manifest):
         raise ValueError("The feature cache belongs to a different event manifest.")
-    run_evaluation(manifest, features, out, seed=seed, bootstrap=bootstrap)
+    run_evaluation(manifest, features, out, seed=seed, bootstrap=bootstrap, experiment=experiment)
     print(f"Results: {out / 'summary.json'}")
 
 
 def main():
+    from .matching import EXPERIMENTS
+
     parser = argparse.ArgumentParser(description=__doc__)
     steps = parser.add_subparsers(dest="command", required=True)
 
@@ -99,7 +101,10 @@ def main():
     evaluate.add_argument("--out", type=Path, required=True)
     evaluate.add_argument("--bootstrap", type=int, default=1000)
     evaluate.add_argument("--seed", type=int, default=2026, help="Bootstrap seed")
-    evaluate.set_defaults(run=lambda a: _evaluate(a.plan, a.cache, a.out, a.seed, a.bootstrap))
+    evaluate.add_argument("--experiment", choices=EXPERIMENTS, default="A",
+                          help="History scope: A uses same-category IDs (default), B uses all IDs in the video")
+    evaluate.set_defaults(run=lambda a: _evaluate(a.plan, a.cache, a.out, a.seed, a.bootstrap,
+                                                   experiment=a.experiment))
 
     args = parser.parse_args()
     if min(getattr(args, "batch_size", 1), getattr(args, "workers", 1)) < 1 or getattr(args, "bootstrap", 1) < 0:

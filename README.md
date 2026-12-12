@@ -18,9 +18,24 @@ For each observed mask, I represent the object by $s_t = (f_{\mathrm{id}}, c_{\m
 
 ## OVIS pilot design
 
-To test whether these cues could recover an ID after a gap, I used OVIS instance masks and annotated track identities. Each event selects one video, one category and two annotated frames. I built the identity history up to the first frame, froze it for 1, 5 or 15 annotation steps, and presented all visible masks of the selected category at the return frame in shuffled order with their IDs hidden. Each method makes one decision per candidate. An object may remain visible during the simulated gap.
+### Experiment A · Category-guided ID recovery
 
-I drew 133 videos from the OVIS training split and assigned whole videos to development (3), calibration (30) and testing (100). Sampling retained same-category competition and newly appearing instances. The test set contains 1,224 events. For the five methods that use appearance, I used the same frozen OpenAI ViT-L/14 encoder through OpenCLIP. I pooled patch features over the mask interior for appearance and excluded visible masks of the same category from the surrounding ring. I calibrated each method separately, first limiting how often a new object could claim an old ID, then how often a returning object could receive a new ID. Each limit was 10% on the calibration set. [Run settings](results/ovis/settings.json) · [OVIS dataset](https://ovis-workshop.github.io/)
+I used OVIS instance masks and track IDs to test whether a tracker could recover an object's ID after a gap. Each event covers one video and one category. I used the ground-truth category to restrict the search to IDs of that category. I built their history from the start of the video through $t_0$ and froze it until the query frame $t_q$, 1, 5 or 15 annotation steps later. Objects could remain visible during the gap. At $t_q$, I shuffled the visible masks of that category and hid their IDs. All six methods saw the same candidates and made one decision per mask.
+
+I split 133 OVIS training videos into three disjoint sets. I reserved 3 for development, used 30 to calibrate each method's decision thresholds and held out 100 for testing. The 1,224 test events included cases where several objects of the same category competed for IDs or a new object appeared. For the five methods that use appearance, I used a frozen OpenAI ViT-L/14 encoder through OpenCLIP to compute the shared feature maps $F_t$.
+
+To compare all six methods on the same observations, I updated one [`_Track`](decoupled_id/matching.py#L82) per ground-truth ID through $t_0$. Each method scored matches using only the information listed below. Each record kept the latest mask, the two most recent valid boxes and the latest valid context descriptor. I maintained two appearance histories in parallel. A FIFO queue kept the six most recent valid descriptors, dropping the oldest when full. A [six-slot prototype bank](decoupled_id/matching.py#L55) rejected weak matches and blended near-duplicates into the closest prototype. If a new view needed its own slot in a full bank, I merged the two most similar existing prototypes before adding it.
+
+I initialized each bank with the first valid appearance descriptor. For later observations, I used the closest prototype's similarity $r=(1+\max_p\cos(f_{\mathrm{id}},p))/2$. I skipped the update when $r\le 0.55$, added a prototype when $0.55<r\le 0.95$, and otherwise averaged the closest prototype (80%) with the observation (20%) and renormalized the result. At $t_q$, I used [thresholds calibrated separately for each method](results/ovis/settings.json). For query mask $i$ to recover stored ID $j$, its score $S_{ij}$ had to reach $\tau_{\mathrm{rec}}$ and beat both the best competing ID for that mask and the best competing mask for that ID by at least $\delta>0$. This bidirectional check ensures one-to-one matches. A missing competitor imposes no constraint ($\max\varnothing=-\infty$). I assigned a new ID to an [eligible mask](decoupled_id/matching.py#L175) if $\max_j S_{ij}<\tau_{\mathrm{new}}$, where $\tau_{\mathrm{new}}<\tau_{\mathrm{rec}}$. I deferred all remaining decisions.
+
+$$
+\begin{aligned}
+\Delta_{ij} &= S_{ij} - \max\!\left\{\max_{k\ne j} S_{ik},\ \max_{\ell\ne i} S_{\ell j}\right\},\\
+\mathrm{Recover}(i,j) &\iff S_{ij}\ge \tau_{\mathrm{rec}} \ \land\ \Delta_{ij}\ge\delta .
+\end{aligned}
+$$
+
+For the data, calibration procedure and commands, see the [reproduction guide](docs/reproduce.md).
 
 | Method | Information available at the return frame |
 | --- | --- |
@@ -30,6 +45,44 @@ I drew 133 videos from the OVIS training split and assigned whole videos to deve
 | `diversity` | Best appearance match in a six-slot bank that can reject, average or merge observations |
 | `fixed` | The same diversity bank, predicted box geometry and the most recent valid background ring, combined with fixed weights |
 | `decay` | The same three cues, with geometry and ring weights decreasing with the age of each observation |
+
+<!--
+### Experiment B · Category-agnostic ID recovery (planned)
+
+How much does recovery depend on knowing the category of a returning object?
+I will keep A's video splits, event windows, shuffled query masks, cached descriptors and six methods.
+At each query I will search all IDs observed in the same video through $t_0$, with a separate
+memory for each ID. Only the history filter changes. The query set and the cached context
+features still use the original category annotations.
+
+I will apply the same calibration procedure to each experiment and compare decisions on
+matched queries. I will report recovery and new-object claims, separate wrong IDs within and
+across categories, and resample whole videos for paired intervals.
+
+The locked test split contains 34 videos with multiple categories. The search expands in
+599 of 1,224 events. Of these, 555 have at least one query mask (1,459 returns and 35 new
+appearances). I will report the full set and this subset separately. These are annotation
+counts only. Joint matching of all masks in a frame would change the queries as well and
+requires a separate experiment.
+-->
+
+<!--
+### Experiment C · ID recovery across prompt changes with SAM 3 (planned)
+
+When the prompt changes from “cats” to “black cats” and back, can the tracker restore
+the white cat's original ID while giving a new cat its own ID?
+
+I will run frozen SAM 3 on the same videos and prompt schedule with its native tracker
+and with the proposed memory subsystem. In the second run, I will release the white cat's
+L1 pixel cache when it leaves the prompt scope and retain its ID and trusted states in L2.
+When the prompt broadens again, I will extract $s_t$ from each predicted mask and the
+shared SAM 3 feature map. A confident match to a dormant record restores the ID and
+rebuilds L1. I will use ground-truth masks and IDs only for evaluation.
+
+I will report how often visible returning objects recover their original IDs and how often
+new objects receive an old ID. I will separate missed detections from incorrect ID assignments,
+measure the delay from prompt restoration to correct recovery, and compare peak GPU memory use.
+-->
 
 ## Results
 
@@ -87,7 +140,7 @@ source .venv/bin/activate
 uv pip install -r requirements.txt
 ~~~
 
-Check that PyTorch can compute on your GPU, then prepare the annotated OVIS training frames and the OpenAI ViT-L/14 checkpoint. The guide gives the expected input layout, checkpoint identity and commands for `plan`, `cache` and `evaluate`. [GPU check](docs/reproduce.md#check-the-gpu) · [OVIS inputs and commands](docs/reproduce.md#2-prepare-the-inputs) · [OpenAI checkpoints](https://github.com/openai/CLIP/blob/main/clip/clip.py) · [OpenCLIP](https://github.com/mlfoundations/open_clip)
+Check that PyTorch can compute on your GPU, then prepare the annotated OVIS training frames and the OpenAI ViT-L/14 checkpoint. The guide covers the input layout, checkpoint verification and the `plan` and `cache` steps. To reproduce the published results, [run Experiment A](docs/reproduce.md#run-experiment-a) with `evaluate --experiment A`. [GPU check](docs/reproduce.md#check-the-gpu) · [OVIS inputs and commands](docs/reproduce.md#2-prepare-the-inputs) · [Download ViT-L-14.pt](https://openaipublic.azureedge.net/clip/models/b8cca3fd41ae0c99ba7e8951adf17d267cdb84cd88be6f7c2e0eca1737a03836/ViT-L-14.pt) · [OpenCLIP](https://github.com/mlfoundations/open_clip)
 
 To rebuild the three figures from the published tables, run the plotting script. [Recovery by gap length](results/ovis/figures/recovery_by_gap.svg) · [Plotting code](tools/plot_results.py)
 
@@ -101,7 +154,8 @@ python tools/plot_results.py
 | --- | --- | --- |
 | Plan | [data.py](decoupled_id/data.py) | Reads OVIS annotations and locks video splits and query events in `events.json`. |
 | Cache | [features.py](decoupled_id/features.py) and [data.py](decoupled_id/data.py) | Applies the same resize and padding to frames and masks. Pools foreground and ring patch features once per required frame and caches instance descriptors, masks and boxes. |
-| Match | [matching.py](decoupled_id/matching.py) | Builds each method's memory from the shared history, scores candidate–ID pairs and enforces one-to-one assignment. |
+| History | [Experiment A](decoupled_id/A/history.py) | Groups events by video and category and admits only observations of that category through $t_0$. |
+| Match | [matching.py](decoupled_id/matching.py) | Builds each method's memory, scores candidate–ID pairs and enforces one-to-one assignment. |
 | Evaluate | [evaluation.py](decoupled_id/evaluation.py) | Chooses thresholds on calibration videos, replays the six methods on test events and computes intervals by resampling whole videos. |
 
 The [CLI](decoupled_id/cli.py) connects these stages.
