@@ -1,6 +1,6 @@
 """Cache complete OVIS clips as they arrive and optionally evaluate the merged cache."""
 import argparse
-from collections import Counter, defaultdict
+from collections import Counter
 from contextlib import contextmanager
 import hashlib
 import json
@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import time
 
 from PIL import Image, ImageFile
@@ -42,18 +41,13 @@ def requirements(plan, annotation, root):
     if digest != plan["annotation_sha256"]:
         raise ValueError("annotation SHA-256 differs from plan")
     del tracks
-    Q, last = defaultdict(set), {}
-    for event in plan["events"]:
-        vid = event["video_id"]
-        last[vid] = max(last.get(vid, -1), event["t0"])
-        Q[vid].add(event["tq"])
+    required = data.required_frames(plan)
     split_ids = [v for s in plan["splits"].values() for v in s]
-    if len(set(split_ids)) != len(split_ids) or set(split_ids) != set(last):
+    if len(set(split_ids)) != len(split_ids) or set(split_ids) != set(required):
         raise ValueError("plan split membership disagrees with event videos")
     paths, sizes = {}, {}
-    for vid in last:
+    for vid, indices in required.items():
         v = source[vid]
-        indices = sorted(set(range(last[vid] + 1)) | Q[vid])
         paths[vid] = {k: data._frame_path(root, v["file_names"][k]) for k in indices}
         sizes[vid] = (v["width"], v["height"])
     return paths, sizes
@@ -62,6 +56,7 @@ def requirements(plan, annotation, root):
 def subplan(parent, ids, parent_digest):
     own = set(ids)
     return dict(version=parent["version"], annotation_sha256=parent["annotation_sha256"],
+                **({"experiment": "B"} if parent.get("experiment") == "B" else {}),
                 parent_plan_digest=parent_digest, seed=parent["seed"],
                 splits={s: [v for v in seq if v in own] for s, seq in parent["splits"].items()},
                 events=[e for e in parent["events"] if e["video_id"] in own])
@@ -102,10 +97,11 @@ PEAKS = ("gpu_peak_allocated_bytes", "gpu_peak_reserved_bytes")
 VARIABLE = {"plan_digest", "stats", "workers", *PEAKS}
 
 
-def validate(raw, ids, paths, digest, config):
+def validate(raw, ids, paths, digest, config, *, experiment):
     m, records = raw["metadata"], raw["videos"]
-    if m["version"] != 1 or m["plan_digest"] != digest or m["annotation_sha256"] != config["annotations"]:
-        raise ValueError("shard format/plan/annotation mismatch")
+    data.check_cache(m, experiment, digest)
+    if m["version"] != 1 or m["annotation_sha256"] != config["annotations"]:
+        raise ValueError("shard format/annotation mismatch")
     if (m["encoder"] != config["encoder"] or m["weights"] != config["weights"]
             or m["batch_size"] != config["batch_size"]):
         raise ValueError("shard model/checkpoint/batch differs from this run")
@@ -145,6 +141,9 @@ def exclusive(folder):
 
 def execute(a):
     plan = json.loads(a.plan.read_bytes())
+    a.experiment = data.experiment_for(plan, a.experiment)
+    if a.experiment == "B" and a.out.exists():
+        raise FileExistsError(f"Choose a new B cache path: {a.out}")
     parent_digest = data.plan_digest(plan)
     paths, sizes = requirements(plan, a.annotations, a.frames.resolve(strict=True))
     checkpoint = Path(a.weights)
@@ -168,7 +167,7 @@ def run(a, plan, parent_digest, paths, sizes, config, parts):
         nonlocal common
         expected_digest = data.plan_digest(subplan(plan, ids, parent_digest))
         raw = read_raw(p)
-        meta = validate(raw, ids, paths, expected_digest, config)
+        meta = validate(raw, ids, paths, expected_digest, config, experiment=a.experiment)
         if common is not None and common != meta:
             raise ValueError(f"incompatible shard metadata in {p}")
         common = meta
@@ -284,22 +283,11 @@ def run(a, plan, parent_digest, paths, sizes, config, parts):
         shard_ids.append(ids)
     if set(videos) != set(paths):
         raise ValueError("incomplete video set at final merge")
-    stats = dict(totals)
-    stats["frames_per_second"] = totals["frames"]/totals["extraction_seconds"] if totals["extraction_seconds"] else None
-    for n in ("appearance", "environment"):
-        stats["missing_"+n+"_fraction"] = totals["missing_"+n]/totals["masks"] if totals["masks"] else None
-    final = dict(common, **peak, workers=max(workers), plan_digest=parent_digest, stats=stats,
+    final = dict(common, **peak, workers=max(workers), plan_digest=parent_digest, stats=dict(totals),
                  stream_cache={"shard_video_ids": shard_ids, "workers_per_shard": workers,
                                "timing": "sum of formal extraction phases, excluding waiting and reloads",
                                "source_code": [config["data_code"], config["features_code"]]})
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=a.out.parent, suffix=".pt.tmp", delete=False) as f:
-        tmp = Path(f.name)
-    try:
-        torch.save({"videos": videos, "metadata": final}, tmp)
-        os.replace(tmp, a.out)
-    finally:
-        tmp.unlink(missing_ok=True)
+    data.save_cache(a.out, videos, final)
     log(f"merged {totals['frames']} frames, {len(videos)} videos into {a.out}")
     del videos, raw
     if a.evaluate_out:
@@ -324,8 +312,8 @@ def main():
     p.add_argument("--idle-timeout", type=float, default=3600, help="without a completed video shard; 0 disables")
     p.add_argument("--frames-ready", type=Path, help="optional upstream completion marker before final merge/evaluate")
     p.add_argument("--evaluate-out", type=Path, help="run evaluation after merging shards into a cache")
-    p.add_argument("--experiment", choices=matching.EXPERIMENTS, default="A",
-                   help="experiment for --evaluate-out (default: A). Does not change cached descriptors")
+    p.add_argument("--experiment", choices=matching.EXPERIMENTS,
+                   help="Check the manifest protocol for extraction and optional evaluation")
     p.add_argument("--seed", type=int, default=2026)
     p.add_argument("--bootstrap", type=int, default=1000)
     a = p.parse_args()

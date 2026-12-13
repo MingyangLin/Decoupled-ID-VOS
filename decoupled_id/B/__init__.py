@@ -1,1 +1,1 @@
-"""Experiment B: category-agnostic history retrieval."""
+"""Experiment B: whole-frame identity recovery without semantic labels."""

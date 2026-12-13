@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from decoupled_id.data import experiment_for, plan_digest
 from decoupled_id.evaluation import BINS, METRICS, read_event_counts
 
 
@@ -58,7 +59,14 @@ def main():
         parser.error("--bootstrap must be positive and --seed must be nonnegative")
     plan = json.loads(args.plan.read_text(encoding="utf-8"))
     test_events = [event for event in plan["events"] if event["split"] == "test"]
-    events, counts = read_event_counts(test_events, args.candidates, GROUPS)
+    experiment = experiment_for(plan)
+    summary = args.candidates.with_name("summary.json")
+    if summary.exists():
+        metadata = json.loads(summary.read_text(encoding="utf-8"))
+        if (metadata.get("experiment", "A") != experiment
+                or metadata.get("plan_sha256") != plan_digest(plan)):
+            parser.error("Candidate report and event manifest do not match")
+    events, counts = read_event_counts(test_events, args.candidates, GROUPS, experiment=experiment)
     gaps = sorted({event["gap"] for event in events.values()})
     if not gaps:
         parser.error("no test events in the plan")

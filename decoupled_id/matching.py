@@ -12,7 +12,7 @@ import numpy as np
 
 from .A import history as guided
 from .B import history as agnostic
-from .data import mask_iou
+from .data import EVENT_FIELDS, mask_iou
 
 
 EXPERIMENTS = {"A": guided, "B": agnostic}
@@ -213,10 +213,10 @@ def decide(prepared, tau_rec, margin, tau_new):
     return result
 
 
-def _query_rows(frame, event, seed):
-    """Keep the manifest's query cohort and shuffle identical across experiments."""
-    observations = [entry for entry in frame if entry["category_id"] == event["category_id"]]
-    key = tuple(event[k] for k in ("video_id", "category_id", "t0", "tq"))
+def _query_rows(frame, event, seed, *, experiment="A"):
+    """Shuffle a copy of the selected masks. B uses the entire frame in one assignment."""
+    observations = list(EXPERIMENTS[experiment].observations(frame, event))
+    key = tuple(event[k] for k in EVENT_FIELDS[experiment])
     random.Random(f"{seed}:{key}").shuffle(observations)
     truth = tuple(int(entry["track_id"]) for entry in observations)
     if len(set(truth)) != len(truth):
@@ -227,11 +227,11 @@ def _query_rows(frame, event, seed):
     return truth, rows
 
 
-def _score_event(tracks, frame, event, seed):
+def _score_event(tracks, frame, event, seed, *, experiment="A"):
     cfg = STRUCTURE_DEFAULTS
     step = event["tq"]
     old_ids = tuple(sorted(tracks))
-    truth, queries = _query_rows(frame, event, seed)
+    truth, queries = _query_rows(frame, event, seed, experiment=experiment)
     shape = (len(queries), len(old_ids))
     matrices = {name: np.full(shape, np.nan) for name in GROUPS}
     geo_scores = np.full(shape, np.nan)
@@ -281,8 +281,7 @@ def prepare_many(cache, events, seed, *, experiment="A"):
     history = EXPERIMENTS[experiment]
 
     def order(e):
-        # B shares a prefix across query categories, so time must come first within a video.
-        return history.group_key(e), e["t0"], e["tq"], e["category_id"]
+        return history.group_key(e), e["t0"], e["tq"]
 
     for _, family in groupby(sorted(events, key=order), key=history.group_key):
         tracks = {}
@@ -305,7 +304,7 @@ def prepare_many(cache, events, seed, *, experiment="A"):
                         tracks[old] = _Track()
                     tracks[old].observe(step, observation)
             next_step = t0 + 1
-            yield event, _score_event(tracks, frames[tq], event, seed)
+            yield event, _score_event(tracks, frames[tq], event, seed, experiment=experiment)
 
 
 def prepare(cache, event, seed, *, experiment="A"):

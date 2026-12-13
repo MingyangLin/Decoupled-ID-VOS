@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from . import matching
-from .data import plan_digest
+from .data import EVENT_FIELDS, check_cache, experiment_for, plan_digest
 
 
 # All score grids are fixed before inspecting calibration or test events.
@@ -40,6 +40,7 @@ METRICS = {
 
 
 def _events_by_split(plan):
+    fields = EVENT_FIELDS[experiment_for(plan)]
     split_events = {"dev": [], "cal": [], "test": []}
     owners = {}
     if "splits" in plan:
@@ -55,7 +56,7 @@ def _events_by_split(plan):
             raise ValueError(f"Event video {video} missing from declared splits")
         if split not in split_events or owners.setdefault(video, split) != split:
             raise ValueError(f"Invalid or overlapping split for video {video}")
-        key = video, event["category_id"], event["t0"], event["tq"]
+        key = tuple(event[k] for k in fields)
         if key in seen or event["tq"] - event["t0"] != event["gap"] or event["gap"] <= 0:
             raise ValueError(f"Duplicate event or inconsistent gap: {key}")
         seen.add(key)
@@ -145,20 +146,25 @@ def _csv(path, rows, columns):
         writer.writerows(rows)
 
 
-def read_event_counts(events, candidates, groups):
+def read_event_counts(events, candidates, groups, *, experiment="A"):
     """Rebuild aligned per-event outcome counts, including events with no query masks."""
-    fields = ("video_id", "category_id", "t0", "tq")
+    fields = EVENT_FIELDS[experiment]
 
     def key(row):
         return tuple(int(row[k]) for k in fields)
 
+    if any(("category_id" in event) != (experiment == "A") for event in events):
+        raise ValueError(f"Event fields do not match experiment {experiment}")
     index = {key(event): event for event in events}
     if len(index) != len(events):
         raise ValueError("Duplicate test events")
     counts = {k: np.zeros((len(groups), len(BINS)), dtype=np.int64) for k in index}
     seen = defaultdict(dict)
     with Path(candidates).open(encoding="utf-8-sig", newline="") as handle:
-        for row in csv.DictReader(handle):
+        reader = csv.DictReader(handle)
+        if not reader.fieldnames or ("category_id" in reader.fieldnames) != (experiment == "A"):
+            raise ValueError(f"Candidate table does not match experiment {experiment}")
+        for row in reader:
             group = row["group"]
             if group not in groups:
                 continue
@@ -182,27 +188,24 @@ def read_event_counts(events, candidates, groups):
     return index, counts
 
 
-def _observed_slices(event, prepared, shared):
+def _observed_slices(event, prepared, shared, prefix):
     gap = event["gap"]
     truth, old = set(prepared.truth), set(prepared.old_ids)
     result = ["all", f"gap={gap}"]
-    if (event["video_id"], event["category_id"], event["t0"]) in shared:
+    if prefix in shared:
         result.append(f"common_prefix/gap={gap}")
     if not truth:
         result.append("empty_candidates")
     visibility = "old_visible" if truth & old else "all_old_absent"
     if len(truth) >= 2:
         result.extend(("competition", f"competition/gap={gap}", f"competition/{visibility}"))
-    # Keep the original event strata. Extra off-category IDs in B cannot
-    # turn a new arrival into a same-category replacement.
     if event.get("replacement", bool(truth - old and old - truth)):
         result.extend(("replacement", f"replacement/{visibility}"))
     return result
 
 
-CANDIDATE_FIELDS = ("group", "video_id", "category_id", "t0", "tq", "gap", "truth_id",
-                    "is_old", "decision", "outcome", "history_count", "prototype_count",
-                    "relative_displacement", "previous_mask_iou")
+DECISION_FIELDS = ("truth_id", "is_old", "decision", "outcome", "history_count",
+                   "prototype_count", "relative_displacement", "previous_mask_iou")
 
 
 def _score_test(events, cache, locked, candidate_seed, folder, *, experiment):
@@ -213,12 +216,18 @@ def _score_test(events, cache, locked, candidate_seed, folder, *, experiment):
     examples = []
     example_videos = defaultdict(set)
     gaps = {e["gap"] for e in events}
+    fields = EVENT_FIELDS[experiment]
+    candidate_fields = ("group", *fields, "gap", *DECISION_FIELDS)
+
+    def prefix(event):
+        return tuple(event[name] for name in fields[:-1])
+
     prefix_gaps = defaultdict(set)
     for e in events:
-        prefix_gaps[e["video_id"], e["category_id"], e["t0"]].add(e["gap"])
+        prefix_gaps[prefix(e)].add(e["gap"])
     common = {prefix for prefix, seen in prefix_gaps.items() if len(gaps) >= 2 and seen == gaps}
     with (folder / "candidates.csv").open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=CANDIDATE_FIELDS)
+        writer = csv.DictWriter(handle, fieldnames=candidate_fields)
         writer.writeheader()
         for event, groups in matching.prepare_many(cache, events, candidate_seed, experiment=experiment):
             p0 = groups["fixed"]
@@ -228,7 +237,7 @@ def _score_test(events, cache, locked, candidate_seed, folder, *, experiment):
                     if np.isfinite(score):
                         key = event["gap"], p0.geometry_ages[old_id], tid == old_id
                         geo[key].append(score)
-            slices = _observed_slices(event, p0, common)
+            slices = _observed_slices(event, p0, common, prefix(event))
             vid = event["video_id"]
             for gi, group in enumerate(GROUPS):
                 if locked[group]["thresholds"] is None:
@@ -243,7 +252,7 @@ def _score_test(events, cache, locked, candidate_seed, folder, *, experiment):
                     if outcome is not None:
                         totals[outcome] += 1
                     old = tid in cols
-                    row = {k: event[k] for k in ("video_id", "category_id", "t0", "tq", "gap")}
+                    row = {k: event[k] for k in (*fields, "gap")}
                     label = BINS[outcome] if outcome is not None else "empty_gallery_control"
                     row.update(group=group, truth_id=tid, is_old=old, decision=decision, outcome=label)
                     if old:
@@ -271,7 +280,7 @@ def _score_test(events, cache, locked, candidate_seed, folder, *, experiment):
                     data = by_video[name][vid][gi]
                     data[:-1] += counts
                     data[-1] += 1
-    _csv(folder / "examples.csv", examples, CANDIDATE_FIELDS)
+    _csv(folder / "examples.csv", examples, candidate_fields)
     geo_rows = []
     for (gap, age, positive), values in sorted(geo.items()):
         q = np.quantile(values, [0.1, 0.5, 0.9])
@@ -386,8 +395,9 @@ def _plot(rows, path):
 def run_evaluation(plan, cache, output: Path, *, seed, bootstrap, experiment="A"):
     """Calibrate and publish a complete report into a new or empty directory."""
     output = Path(output)
-    if experiment not in matching.EXPERIMENTS:
-        raise ValueError(f"Unknown experiment: {experiment}")
+    experiment_for(plan, experiment)
+    fingerprint = plan_digest(plan)
+    check_cache(cache.get("metadata", {}), experiment, fingerprint)
     if bootstrap < 0 or seed < 0:
         raise ValueError("seed and bootstrap must be nonnegative")
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
@@ -403,7 +413,6 @@ def run_evaluation(plan, cache, output: Path, *, seed, bootstrap, experiment="A"
             for group in GROUPS:
                 preparations[group].append(groups[group])
         locked = {group: calibrate(preparations[group]) for group in GROUPS}
-        fingerprint = plan_digest(plan)
         _json(folder / "calibration.json", dict(experiment=experiment, plan_sha256=fingerprint,
               candidate_seed=candidate_seed, bootstrap_seed=seed, cap=0.1,
               candidate_grid=dict(tau_rec=RECOVERY_GRID, margin=MARGIN_GRID, tau_new=NEW_GRID),
@@ -431,12 +440,12 @@ def run_evaluation(plan, cache, output: Path, *, seed, bootstrap, experiment="A"
                        split_videos={k: len({e["video_id"] for e in v}) for k, v in partitions.items()},
                        overall=[r for r in rows if r["stratum"] == "all"],
                        comparisons=[p for p in pairs if p["stratum"] == "all"])
-        if experiment == "A" and active and partitions["test"]:
-            from .A.sensitivity import write_tables
+        if active and partitions["test"]:
+            from .sensitivity import write_tables
 
             summary["sensitivity_rows"] = write_tables(
                 partitions["test"], folder / "candidates.csv", folder, seed=seed,
-                bootstrap=bootstrap, groups=tuple(g for g in GROUPS if g in active),
+                bootstrap=bootstrap, experiment=experiment, groups=tuple(g for g in GROUPS if g in active),
             )
         if not active:
             summary["evaluation_note"] = (

@@ -9,6 +9,9 @@
 !/requirements.txt
 !/decoupled_id/
 !/tools/
+!/configs/
+/configs/*
+!/configs/ovis_splits.json
 !/docs/
 !/results/
 !/.github/
@@ -55,20 +58,23 @@ annotations*.json
 /results/*
 !/results/ovis/
 /results/ovis/*
-!/results/ovis/metrics.csv
-!/results/ovis/geometry.csv
-!/results/ovis/paired.csv
-!/results/ovis/supplementary_pairs.csv
-!/results/ovis/sensitivity.csv
-!/results/ovis/sensitivity_pairs.csv
-!/results/ovis/settings.json
-!/results/ovis/figures/
-/results/ovis/figures/*
-!/results/ovis/figures/outcomes.svg
-!/results/ovis/figures/displacement.svg
-!/results/ovis/figures/recovery_by_gap.svg
-!/results/ovis/figures/aggregation.svg
-!/results/ovis/figures/object_count.svg
+!/results/ovis/[AB]/
+/results/ovis/[AB]/*
+!/results/ovis/[AB]/settings.json
+!/results/ovis/[AB]/metrics.csv
+!/results/ovis/[AB]/geometry.csv
+!/results/ovis/[AB]/paired.csv
+!/results/ovis/[AB]/supplementary_pairs.csv
+!/results/ovis/[AB]/sensitivity.csv
+!/results/ovis/[AB]/sensitivity_pairs.csv
+!/results/ovis/[AB]/figures/
+/results/ovis/[AB]/figures/*
+!/results/ovis/[AB]/figures/outcomes.svg
+!/results/ovis/[AB]/figures/displacement.svg
+!/results/ovis/[AB]/figures/recovery_by_gap.svg
+!/results/ovis/[AB]/figures/aggregation.svg
+!/results/ovis/[AB]/figures/object_count.svg
+!/results/ovis/[AB]/figures/tables.svg
 
 # Local environments, credentials, editors and build products
 .venv/

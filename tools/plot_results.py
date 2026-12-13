@@ -128,9 +128,13 @@ def draw_displacement(table):
     return fig
 
 
-def draw_recovery(table):
-    gaps = sorted(int(s.split("=")[1]) for s, group, metric in table
+def recovery_gaps(table):
+    return sorted(int(s.split("=")[1]) for s, group, metric in table
                   if s.startswith("gap=") and group == "iou" and metric == "recovery")
+
+
+def draw_recovery(table):
+    gaps = recovery_gaps(table)
     panels = [
         ("(a) Single observation", ("iou", "last")),
         ("(b) Appearance memory", ("fifo", "diversity")),
@@ -156,6 +160,51 @@ def draw_recovery(table):
         ax.legend(loc="upper right", borderaxespad=0.25)
     axes[0].set_ylabel("ID recovery (%, 95% bootstrap CI)")
     fig.supxlabel("Gap (annotation steps)", fontsize=10, y=0.055)
+    return fig
+
+
+def draw_tables(table):
+    """Typeset the primary results as three-rule tables from the same CSV as the plots."""
+    gaps = recovery_gaps(table)
+    n = int(table["all", "iou", "recovery"]["denominator"])
+    m = int(table["all", "iou", "new_claim"]["denominator"])
+    fig, axes = plt.subplots(3, 1, figsize=(max(9.6, 3 + 1.4 * len(gaps)), 10.2))
+    fig.subplots_adjust(left=0.045, right=0.955, top=0.985, bottom=0.05, hspace=0.13)
+
+    def rate(group, stratum="all", metric="recovery"):
+        value = table[stratum, group, metric]["estimate"]
+        return f"{float(value):.2%}" if value else "—"
+
+    def panel(ax, title, headers, rows):
+        ax.set_axis_off()
+        ax.set_xlim(0, 1)
+        ax.set_ylim(len(rows) + 1.25, -1.3)
+        ax.text(0, -0.74, title, size=12, weight="bold", va="center")
+        for y, width in [(0, 1.2), (1, 0.6), (len(rows) + 1, 1.2)]:
+            ax.axhline(y, color="black", lw=width)
+        for i, cells in enumerate([headers, *rows]):
+            for j, cell in enumerate(cells):
+                x = 0.01 if j == 0 else 0.23 + 0.76 * j / (len(headers) - 1)
+                ax.text(x, i + 0.5, cell, va="center", ha="right" if j else "left",
+                        weight="normal" if i else "bold", size=10)
+
+    outcomes, recovery, displacement = [], [], []
+    for group, label in GROUPS.items():
+        row = table["all", group, "recovery"]
+        outcomes.append([label, rate(group), rate(group, metric="coverage"),
+                         row["W"], row["F"], row["U"], row["new_claimed"] + "/" + str(m)])
+        recovery.append([label, *(rate(group, f"gap={gap}") for gap in gaps)])
+        displacement.append([label, *(rate(group, s, metric)
+                            for metric in ("recovery", "wrong_old")
+                            for s in ("displacement_lt_1", "displacement_ge_1"))])
+    panel(axes[0], f"1   Decisions on {n:,} returns and {m:,} new appearances",
+          ["Method", "Recovery", "Coverage", "Wrong ID", "False new", "Deferred", "Claims"], outcomes)
+    panel(axes[1], "2   Correct ID recovery by gap (annotation steps)",
+          ["Method", *(str(gap) for gap in gaps)], recovery)
+    panel(axes[2], "3   Recovery and wrong existing IDs by relative displacement",
+          ["Method", "Recovery, d < 1", "Recovery, d ≥ 1", "Wrong, d < 1", "Wrong, d ≥ 1"], displacement)
+    fig.text(0.045, 0.03, "Wrong ID, false new and deferred count returns. Claims count new objects assigned an existing ID.", size=9)
+    fig.text(0.045, 0.012, "Relative displacement d is the distance between box centres divided by the previous box diagonal.", size=9)
     return fig
 
 
@@ -257,24 +306,25 @@ def save_figure(fig, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--metrics", type=Path, default=PROJECT / "results/ovis/metrics.csv")
-    parser.add_argument("--out", type=Path, default=PROJECT / "results/ovis/figures")
+    parser.add_argument("--metrics", type=Path, default=PROJECT / "results/ovis/A/metrics.csv")
+    parser.add_argument("--out", type=Path, help="Output directory (default: figures/ beside --metrics)")
     parser.add_argument("--sensitivity-dir", type=Path,
                         help="Directory with both sensitivity tables (default: beside --metrics)")
     args = parser.parse_args()
+    out = args.out or args.metrics.parent / "figures"
     with args.metrics.open(encoding="utf-8-sig", newline="") as stream:
         table = {(r["stratum"], r["group"], r["metric"]): r for r in csv.DictReader(stream)}
     plt.rcParams.update(STYLE)
-    args.out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     for name, draw in [("outcomes", draw_outcomes), ("displacement", draw_displacement),
-                       ("recovery_by_gap", draw_recovery)]:
-        save_figure(draw(table), args.out / f"{name}.svg")
+                       ("recovery_by_gap", draw_recovery), ("tables", draw_tables)]:
+        save_figure(draw(table), out / f"{name}.svg")
 
     folder = args.sensitivity_dir or args.metrics.parent
     if args.sensitivity_dir or (folder / "sensitivity.csv").exists() or (folder / "sensitivity_pairs.csv").exists():
         rates, pairs = read_sensitivity(folder)
-        save_figure(draw_aggregation(rates, pairs), args.out / "aggregation.svg")
-        save_figure(draw_object_count(rates, pairs), args.out / "object_count.svg")
+        save_figure(draw_aggregation(rates, pairs), out / "aggregation.svg")
+        save_figure(draw_object_count(rates, pairs), out / "object_count.svg")
 
 
 if __name__ == "__main__":
