@@ -1,7 +1,8 @@
-"""Redraw the published OVIS figures from the aggregate metrics table."""
+"""Redraw the OVIS figures from the primary and supplementary aggregate tables."""
 
 import argparse
 import csv
+from io import StringIO
 from pathlib import Path
 
 import matplotlib
@@ -10,7 +11,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
-from matplotlib.ticker import PercentFormatter
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -22,52 +22,59 @@ GROUPS = {
     "fixed": "Fixed fusion",
     "decay": "Decayed fusion",
 }
+BLUE, ORANGE = "tab:blue", "#D55E00"
 CATEGORIES = {
-    "C": ("Recovered", "#116A65"),
-    "W": ("Wrong old ID", "#AA3D68"),
-    "F": ("False new ID", "#E7A34F"),
-    "U": ("Deferred", "#DDE3E8"),
+    "C": ("Recovered", BLUE),
+    "W": ("Wrong old ID", ORANGE),
+    "F": ("False new ID", "#F2C14E"),
+    "U": ("Deferred", "#D9D9D9"),
 }
-INK = "#213345"
-MUTED = "#4D6071"
-GRID = "#DCE2E7"
-TEAL = "#116A65"
-PURPLE = "#904266"
+STYLE = {
+    "font.family": "sans-serif",
+    "font.sans-serif": ["DejaVu Sans", "Arial", "Liberation Sans"],
+    "font.size": 10,
+    "axes.titlesize": 11,
+    "axes.titlepad": 8,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "axes.axisbelow": True,
+    "grid.color": "0.85",
+    "grid.linewidth": 0.6,
+    "grid.linestyle": "--",
+    "legend.frameon": False,
+    "legend.fontsize": 9,
+    "svg.fonttype": "none",
+    "svg.hashsalt": "ovis-reassociation",
+}
 
 
-def figure_with_heading(title, subtitle, size):
-    fig = plt.figure(figsize=size, facecolor="white")
-    fig.text(0.035, 0.965, title, fontsize=17, weight="bold", va="top")
-    fig.text(0.035, 0.873, subtitle, fontsize=10, color=MUTED, va="top")
-    return fig
+def method_panels(width_ratios=(1, 1)):
+    fig, axes = plt.subplots(1, 2, sharey=True, figsize=(9.6, 3.45),
+                             width_ratios=width_ratios)
+    fig.subplots_adjust(left=0.17, right=0.975, top=0.88, bottom=0.285, wspace=0.16)
+    axes[0].set_yticks(range(len(GROUPS)), labels=list(GROUPS.values()))
+    axes[0].set_ylim(len(GROUPS) - 0.45, -0.55)
+    for ax in axes:
+        ax.grid(axis="x")
+        ax.tick_params(axis="y", length=0, pad=6)
+    return fig, axes
 
 
-def style_axis(ax, axis="x"):
-    for spine in ax.spines.values():
-        spine.set_visible(False)
-    ax.grid(axis=axis, color=GRID, lw=0.7)
-    ax.set_axisbelow(True)
-    ax.tick_params(length=0, pad=5)
-
-
-def add_methods(ax):
-    ax.set_yticks(range(len(GROUPS)), labels=GROUPS.values())
-    ax.set_ylim(len(GROUPS) - 0.48, -0.52)
+def rate_axis(ax, step):
+    upper = ax.dataLim.xmax
+    top = min(100, (int(upper / step) + 1) * step)
+    ax.set_xticks(range(0, top + 1, step))
+    ax.set_xlim(-0.025 * top, top)  # Keep caps at zero clear of the vertical axis.
 
 
 def draw_outcomes(table):
     old_n = int(table["all", "iou", "recovery"]["denominator"])
     new_n = int(table["all", "iou", "new_claim"]["denominator"])
-    fig = figure_with_heading(
-        "Identity decisions at the return frame",
-        f"{old_n:,} old-ID returns and {new_n} new same-class appearances "
-        "in the locked test events",
-        (10.8, 4.85),
-    )
-    old, new = fig.subplots(1, 2, gridspec_kw={"width_ratios": [2.4, 1]})
-    fig.subplots_adjust(left=0.165, right=0.95, bottom=0.245, top=0.715, wspace=0.23)
-    old.set_title("Decisions for old-ID returns", loc="left", pad=10)
-    new.set_title("New objects claiming old IDs", loc="left", pad=10)
+    fig, (old, new) = method_panels((1.8, 1))
+    old.set_title(f"(a) Returns (n = {old_n:,})")
+    new.set_title(f"(b) New appearances (n = {new_n:,})")
+    old.set_xlabel("Share of returns (%)")
+    new.set_xlabel("Assigned an existing ID (%)")
 
     for y, group in enumerate(GROUPS):
         row = table["all", group, "recovery"]
@@ -77,132 +84,197 @@ def draw_outcomes(table):
         left = 0
         for key, (_, color) in CATEGORIES.items():
             width = 100 * counts[key] / old_n
-            old.barh(y, width, left=left, color=color, height=0.67,
-                     edgecolor="white", linewidth=0.5)
-            if key == "C":
-                old.text(left + width / 2, y, f"{width:.1f}%", ha="center", va="center",
-                         color="white", fontsize=9, weight="bold")
+            old.barh(y, width, left=left, height=0.64, color=color)
             left += width
 
         row = table["all", group, "new_claim"]
         if int(row["denominator"]) != new_n:
             raise ValueError(f"Inconsistent new-appearance denominator for {group}")
         lo, mid, hi = (100 * float(row[k]) for k in ("ci_low", "estimate", "ci_high"))
-        new.hlines(y, lo, hi, color=INK, linewidth=1.6)
-        new.scatter(mid, y, color=INK, s=28, zorder=3)
-        new.text(1.035, y, f"{row['numerator']}/{new_n}", transform=new.get_yaxis_transform(),
-                 va="center", ha="left", fontsize=9)
+        new.plot([lo, hi], [y, y], "|-", color="black", ms=7, lw=1)
+        new.plot(mid, y, "ko", ms=5)
 
-    add_methods(old)
-    add_methods(new)
-    new.tick_params(labelleft=False)
     old.set_xlim(0, 100)
-    max_hi = max(100 * float(table["all", group, "new_claim"]["ci_high"]) for group in GROUPS)
-    new_limit = 5 * (int(max_hi / 5) + 1)
-    new.set_xlim(-0.4, new_limit)
-    new.set_xticks(range(0, new_limit + 1, 5))
-    for ax in (old, new):
-        style_axis(ax)
-        ax.xaxis.set_major_formatter(PercentFormatter(100, decimals=0))
-    fig.legend(handles=[Patch(facecolor=color, label=label) for label, color in CATEGORIES.values()],
-               loc="lower left", bbox_to_anchor=(0.027, 0.091), ncol=4, handlelength=1.2,
-               columnspacing=1.7, fontsize=9)
-    fig.text(0.035, 0.043, "New-appearance whiskers show 95% video-bootstrap intervals. "
-             "Each method uses its own locked calibration thresholds.", color=MUTED, fontsize=9)
+    rate_axis(new, 5)
+    handles = [Patch(facecolor=color, label=label) for label, color in CATEGORIES.values()]
+    handles.append(Line2D([], [], marker="o", ms=5, color="black", lw=1,
+                          label="95% video-bootstrap CI"))
+    fig.legend(handles=handles, loc="lower center", ncol=len(handles), columnspacing=1.6)
     return fig
 
 
 def draw_displacement(table):
-    strata = ["displacement_lt_1", "displacement_ge_1"]
-    small, large = (table[s, "iou", "recovery"]["denominator"] for s in strata)
-    fig = figure_with_heading(
-        "Recovery and wrong bindings under displacement",
-        "Displacement is mask-centre movement divided by the previous mask-box diagonal.",
-        (10.8, 4.85),
-    )
-    axes = fig.subplots(1, 2)
-    fig.subplots_adjust(left=0.165, right=0.965, bottom=0.245, top=0.715, wspace=0.17)
-    for ax, metric, title, step in zip(
-        axes, ("recovery", "wrong_old"), ("Recovered original ID", "Assigned a different old ID"), (20, 5)
-    ):
-        values = []
+    strata = ("displacement_lt_1", "displacement_ge_1")
+    small, large = (int(table[s, "iou", "recovery"]["denominator"]) for s in strata)
+    fig, axes = method_panels()
+    panels = [("recovery", "(a) Correct ID recovery", 20),
+              ("wrong_old", "(b) Wrong existing ID", 5)]
+    for ax, (metric, title, step) in zip(axes, panels):
         for y, group in enumerate(GROUPS):
             a, b = (100 * float(table[s, group, metric]["estimate"]) for s in strata)
-            values.extend((a, b))
-            ax.plot([a, b], [y, y], color="#B4BFC7", lw=1.8, zorder=1)
-            ax.scatter(a, y, s=45, facecolor="white", edgecolor=TEAL, linewidth=1.6, zorder=2)
-            ax.scatter(b, y, s=45, marker="D", color=PURPLE, zorder=3)
-        ax.set_title(title, loc="left", pad=10)
-        top = (int(max(values) / step) + 1) * step
-        ax.set_xlim(-0.035 * top, top + 0.025 * top)
-        ax.set_xticks(range(0, top + 1, step))
-        ax.xaxis.set_major_formatter(PercentFormatter(100, decimals=0))
-        add_methods(ax)
-        style_axis(ax)
-    axes[1].tick_params(labelleft=False)
+            ax.plot([a, b], [y, y], color="0.65", lw=1)
+            ax.plot(a, y, "o", color=BLUE, mfc="white", mew=1.4, ms=6)
+            ax.plot(b, y, "s", color=ORANGE, ms=5)
+        ax.set_title(title)
+        ax.set_xlabel("Share of returns (%)")
+        rate_axis(ax, step)
     handles = [
-        Line2D([], [], linestyle="", marker="o", markerfacecolor="white", markeredgewidth=1.6,
-               markeredgecolor=TEAL, label=f"Below one diagonal (n = {int(small):,})"),
-        Line2D([], [], linestyle="", marker="D", color=PURPLE,
-               label=f"At least one diagonal (n = {int(large):,})"),
+        Line2D([], [], ls="none", marker="o", color=BLUE, mfc="white", mew=1.4,
+               label=f"Displacement < 1 diagonal (n = {small:,})"),
+        Line2D([], [], ls="none", marker="s", color=ORANGE, ms=5,
+               label=f"Displacement ≥ 1 diagonal (n = {large:,})"),
     ]
-    fig.legend(handles=handles, loc="lower left", bbox_to_anchor=(0.027, 0.091),
-               ncol=2, fontsize=9, columnspacing=2)
-    fig.text(0.035, 0.043, "Each percentage uses all old returns in its displacement group. "
-             "The two panels use different horizontal scales.", color=MUTED, fontsize=9)
+    fig.legend(handles=handles, loc="lower center", ncol=2)
     return fig
 
 
 def draw_recovery(table):
     gaps = sorted(int(s.split("=")[1]) for s, group, metric in table
                   if s.startswith("gap=") and group == "iou" and metric == "recovery")
-    fig = figure_with_heading(
-        "Old-ID recovery by annotation gap",
-        "The gap counts annotation steps between the frozen history and the return frame.",
-        (10.8, 4.85),
-    )
-    axes = fig.subplots(1, 3, sharey=True)
-    fig.subplots_adjust(left=0.085, right=0.96, bottom=0.255, top=0.715, wspace=0.24)
-    for ax, groups, title in zip(axes, [("iou", "last"), ("fifo", "diversity"), ("fixed", "decay")],
-                                 ["Single observation", "Appearance memory", "Three-stream fusion"]):
-        for group, marker, color in zip(groups, ["o", "s"], [TEAL, PURPLE]):
+    panels = [
+        ("(a) Single observation", ("iou", "last")),
+        ("(b) Appearance memory", ("fifo", "diversity")),
+        ("(c) Cue fusion", ("fixed", "decay")),
+    ]
+    # A small filled square remains visible inside the open circle at near-ties.
+    styles = [("o-", BLUE, "white", 7.5), ("s--", ORANGE, ORANGE, 3.5)]
+    fig, axes = plt.subplots(1, 3, sharey=True, figsize=(9.6, 3.35))
+    fig.subplots_adjust(left=0.075, right=0.98, top=0.88, bottom=0.22, wspace=0.15)
+    for ax, (title, groups) in zip(axes, panels):
+        for group, (fmt, color, face, size) in zip(groups, styles):
             rows = [table[f"gap={gap}", group, "recovery"] for gap in gaps]
             rates = [100 * float(r["estimate"]) for r in rows]
             lows = [100 * float(r["ci_low"]) for r in rows]
             highs = [100 * float(r["ci_high"]) for r in rows]
-            ax.fill_between(gaps, lows, highs, color=color, alpha=0.12, linewidth=0)
-            ax.plot(gaps, rates, color=color, marker=marker, ms=5, lw=1.8, label=GROUPS[group])
-        ax.set_title(title, loc="left", pad=10)
-        ax.set_xlim(min(gaps) - 0.8, max(gaps) + 0.8)
+            ax.fill_between(gaps, lows, highs, color=color, alpha=0.16, lw=0)
+            ax.plot(gaps, rates, fmt, color=color, lw=1.5, label=GROUPS[group],
+                    ms=size, mfc=face, mew=1.2)
+        ax.set_title(title)
         ax.set_xticks(gaps)
         ax.set_ylim(0, 100)
-        ax.yaxis.set_major_formatter(PercentFormatter(100, decimals=0))
-        style_axis(ax, "y")
-        ax.legend(loc="upper left", bbox_to_anchor=(-0.05, -0.11), fontsize=8.5, ncol=1)
-    fig.text(0.035, 0.043, "Shading shows 95% video-bootstrap intervals. "
-             "Each gap contains a separately sampled set of return events.", color=MUTED, fontsize=9)
+        ax.grid(axis="y")
+        ax.legend(loc="upper right", borderaxespad=0.25)
+    axes[0].set_ylabel("ID recovery (%, 95% bootstrap CI)")
+    fig.supxlabel("Gap (annotation steps)", fontsize=10, y=0.055)
     return fig
+
+
+def read_sensitivity(folder):
+    """Index the recovery rows needed for the two supplementary figures."""
+    def load(name, field):
+        with (folder / name).open(encoding="utf-8-sig", newline="") as stream:
+            return {(r["stratum"], r["aggregation"], r[field]): r
+                    for r in csv.DictReader(stream) if r["metric"] == "recovery"}
+
+    return load("sensitivity.csv", "group"), load("sensitivity_pairs.csv", "comparison")
+
+
+def percent(row, key):
+    return 100 * float(row[key] or "nan")
+
+
+def draw_aggregation(rates, pairs):
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9.6, 3.65))
+    fig.subplots_adjust(left=0.17, right=0.97, top=0.88, bottom=0.26, wspace=0.62)
+    modes = [
+        ("candidate_micro", "Candidate micro", BLUE, "o"),
+        ("event_macro", "Event macro", ORANGE, "s"),
+        ("video_macro", "Video macro", "0.25", "^"),
+    ]
+    comparisons = {
+        "fixed-diversity": "Fixed − Diversity",
+        "fixed-iou": "Fixed − IoU",
+        "decay-diversity": "Decay − Diversity",
+        "diversity-fifo": "Diversity − FIFO",
+    }
+    for offset, (mode, label, color, marker) in zip((-0.24, 0, 0.24), modes):
+        x = [percent(rates["all", mode, g], "estimate") for g in GROUPS]
+        left.plot(x, [i + offset for i in range(len(x))], marker, color=color,
+                  label=label, ms=5)
+        for i, contrast in enumerate(comparisons):
+            row = pairs["all", mode, contrast]
+            lo, point, hi = (percent(row, k) for k in ("ci_low", "difference", "ci_high"))
+            y = i + offset
+            right.plot([lo, hi], [y, y], "|-", lw=1, ms=5, color=color)
+            right.plot(point, y, marker, color=color, ms=5)
+    for ax, labels in ((left, GROUPS), (right, comparisons)):
+        ax.set_yticks(range(len(labels)), labels=list(labels.values()))
+        ax.set_ylim(len(labels) - 0.5, -0.5)
+        ax.tick_params(axis="y", length=0, pad=6)
+        ax.grid(axis="x")
+        ax.margins(x=0.08)
+    left.set_title("(a) ID recovery by method")
+    left.set_xlabel("Recovery rate (%)")
+    right.set_title("(b) Paired differences (95% CI)")
+    right.set_xlabel("Difference (percentage points)")
+    right.axvline(0, lw=0.8, color="0.35", zorder=0)
+    fig.legend(loc="lower center", ncol=3)
+    return fig
+
+
+def draw_object_count(rates, pairs):
+    bins = ("1-2", "3-5", "6+")
+    x = range(len(bins))
+    strata = [f"old_count={b}" for b in bins]
+    labels = [f"{b.replace('-', '–')}\n({rates[s, 'candidate_micro', 'fixed']['events']} events)"
+              for b, s in zip(bins, strata)]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9.6, 3.9))
+    fig.subplots_adjust(left=0.075, right=0.975, top=0.89, bottom=0.33, wspace=0.25)
+    for group, style, color in (("fixed", "o-", BLUE), ("decay", "s--", ORANGE),
+                                ("diversity", "^:", "0.25")):
+        y = [percent(rates[s, "candidate_micro", group], "estimate") for s in strata]
+        left.plot(x, y, style, color=color, lw=1.5, ms=5, label=GROUPS[group])
+        if group == "diversity":
+            continue
+        rows = [pairs[s, "candidate_micro", f"{group}-diversity"] for s in strata]
+        right.plot(x, [percent(r, "difference") for r in rows], style, color=color, lw=1.5, ms=5)
+        for i, row in enumerate(rows):
+            bounds = [percent(row, key) for key in ("ci_low", "ci_high")]
+            right.plot([i, i], bounds, "_-", color=color, lw=1, ms=7)
+    for ax in (left, right):
+        ax.set_xticks(x, labels)
+        ax.set_xlim(-0.22, len(bins) - 0.78)
+        ax.grid(axis="y")
+        ax.margins(y=0.12)
+    left.set_title("(a) Candidate-level recovery")
+    left.set_ylabel("Recovery rate (%)")
+    right.set_title("(b) Difference from diversity memory (95% CI)")
+    right.set_ylabel("Difference (percentage points)")
+    right.axhline(0, lw=0.8, color="0.35", zorder=0)
+    fig.supxlabel("Returning objects per event", fontsize=10, y=0.13)
+    fig.legend(loc="lower center", ncol=3)
+    return fig
+
+
+def save_figure(fig, path):
+    svg = StringIO()
+    fig.savefig(svg, format="svg", metadata={"Date": None, "Creator": "Matplotlib"})
+    plt.close(fig)
+    # Matplotlib leaves trailing spaces in multiline SVG paths.
+    lines = (line.rstrip() for line in svg.getvalue().splitlines())
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--metrics", type=Path, default=PROJECT / "results/ovis/metrics.csv")
     parser.add_argument("--out", type=Path, default=PROJECT / "results/ovis/figures")
+    parser.add_argument("--sensitivity-dir", type=Path,
+                        help="Directory with both sensitivity tables (default: beside --metrics)")
     args = parser.parse_args()
     with args.metrics.open(encoding="utf-8-sig", newline="") as stream:
         table = {(r["stratum"], r["group"], r["metric"]): r for r in csv.DictReader(stream)}
-    plt.rcParams.update({
-        "font.family": "DejaVu Sans", "font.size": 9.5, "text.color": INK,
-        "axes.labelcolor": INK, "axes.titleweight": "bold", "axes.titlesize": 10,
-        "xtick.color": MUTED, "ytick.color": INK, "legend.frameon": False,
-        "svg.fonttype": "none", "svg.hashsalt": "ovis-reassociation",
-    })
+    plt.rcParams.update(STYLE)
     args.out.mkdir(parents=True, exist_ok=True)
     for name, draw in [("outcomes", draw_outcomes), ("displacement", draw_displacement),
                        ("recovery_by_gap", draw_recovery)]:
-        fig = draw(table)
-        fig.savefig(args.out / f"{name}.svg", metadata={"Date": None, "Creator": "Matplotlib"})
-        plt.close(fig)
+        save_figure(draw(table), args.out / f"{name}.svg")
+
+    folder = args.sensitivity_dir or args.metrics.parent
+    if args.sensitivity_dir or (folder / "sensitivity.csv").exists() or (folder / "sensitivity_pairs.csv").exists():
+        rates, pairs = read_sensitivity(folder)
+        save_figure(draw_aggregation(rates, pairs), args.out / "aggregation.svg")
+        save_figure(draw_object_count(rates, pairs), args.out / "object_count.svg")
 
 
 if __name__ == "__main__":

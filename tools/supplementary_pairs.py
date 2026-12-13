@@ -8,46 +8,15 @@ from pathlib import Path
 
 import numpy as np
 
-from decoupled_id.evaluation import BINS, METRICS
+from decoupled_id.evaluation import BINS, METRICS, read_event_counts
 
 
 GROUPS = ("fixed", "decay", "diversity")
 OUTCOMES = ("recovery", "wrong_old", "coverage", "new_claim")
-EVENT_KEY = ("video_id", "category_id", "t0", "tq")
-
-
-def event_key(row):
-    return tuple(int(row[field]) for field in EVENT_KEY)
 
 
 def rounded(value):
     return round(float(value), 6) if value is not None else ""
-
-
-def read_counts(plan, candidates):
-    """Keep zero-candidate events and check that the compared arms saw the same objects."""
-    events = {event_key(event): event for event in plan["events"] if event["split"] == "test"}
-    counts = {key: np.zeros((len(GROUPS), len(BINS)), dtype=np.int64) for key in events}
-    seen = defaultdict(set)
-    with candidates.open(encoding="utf-8", newline="") as handle:
-        for row in csv.DictReader(handle):
-            group = row["group"]
-            if group not in GROUPS:
-                continue
-            key = event_key(row)
-            candidate = row["truth_id"]
-            if key not in events or candidate in seen[key, group]:
-                raise ValueError(f"Unexpected or duplicate candidate for {group} at {key}")
-            seen[key, group].add(candidate)
-            if row["outcome"] != "empty_gallery_control":
-                counts[key][GROUPS.index(group), BINS.index(row["outcome"])] += 1
-    for key, event in events.items():
-        reference = seen[key, "diversity"]
-        if len(reference) != event["n_old"] + event["n_new"] or any(
-            seen[key, group] != reference for group in GROUPS
-        ):
-            raise ValueError(f"Incomplete three-method replay for event {key}")
-    return events, counts
 
 
 def compare_slice(name, by_video, draws, seed):
@@ -88,7 +57,8 @@ def main():
     if args.bootstrap < 1 or args.seed < 0:
         parser.error("--bootstrap must be positive and --seed must be nonnegative")
     plan = json.loads(args.plan.read_text(encoding="utf-8"))
-    events, counts = read_counts(plan, args.candidates)
+    test_events = [event for event in plan["events"] if event["split"] == "test"]
+    events, counts = read_event_counts(test_events, args.candidates, GROUPS)
     gaps = sorted({event["gap"] for event in events.values()})
     if not gaps:
         parser.error("no test events in the plan")

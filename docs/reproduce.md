@@ -144,14 +144,39 @@ python tools/supplementary_pairs.py \
   --out runs/ovis/supplementary_pairs.csv
 ```
 
+### Supplementary analyses for Experiment A
+
+The standard `evaluate --experiment A` command also writes [sensitivity.csv](../results/ovis/sensitivity.csv) and [sensitivity_pairs.csv](../results/ovis/sensitivity_pairs.csv) in the report directory. Both analyses reuse the locked test decisions. They are exploratory and leave `metrics.csv` and the prespecified contrasts in `paired.csv` unchanged.
+
+**A1 · Aggregation.** Select `stratum=all` and the desired `metric`. In `candidate_micro`, sum the numerators and denominators before division. In `event_macro`, average the ratios of eligible events. In `video_macro`, pool candidates within each video, then average the eligible video ratios. Exclude a unit when its denominator is zero. The count in `units` is the denominator for the selected average. Rates and paired differences are stored as fractions. Multiply by 100 for percentages and percentage points, respectively.
+
+| Metric | Candidate units | Event units | Video units |
+| --- | ---: | ---: | ---: |
+| Recovery, coverage and wrong existing ID | 3,940 | 1,178 | 100 |
+| New-object claims and registrations | 62 | 58 | 27 |
+
+**A2 · Returning objects per event.** Select `old_count=1-2`, `old_count=3-5` or `old_count=6+`. Group each event by the number of same-category query masks with a true ID in the frozen history. The strata exclude the 45 empty queries and one query with new objects only. They contain 537 / 467 / 174 events and 904 / 1,775 / 1,261 returns. These rows report candidate micro for the seven return metrics. The last bin is open-ended and contains up to 13 returns in this run.
+
+For both analyses, resample whole test videos with replacement, keeping the same draws across methods and weightings. Each draw recomputes the selected average. For a contrast such as `fixed-diversity`, subtract the second estimate from the first within each draw. The interval uses the 2.5th and 97.5th percentiles. The `videos` column counts the 100 resampled source videos. See `eligible_videos` for the videos that contribute to each rate. With six calibrated methods, expect 288 metric rows and 336 paired rows. The overall analysis reports nine metrics under all three weightings. The count analysis reports seven metrics for each of three bins. Each metric and weighting has seven paired contrasts. As a check, `fixed` recovery is 61.62% / 62.78% / 61.60% in candidate, event and video order. Its gains over `diversity` in the three count bins are 6.86 / 17.80 / 23.47 percentage points.
+
+**Reusing an earlier Experiment A report.** If the two tables are missing and you have the matching plan and six-method candidate file, run this from the repository root. It needs neither the descriptor cache nor a GPU. The command checks candidate alignment and refuses to overwrite existing supplementary tables. The public aggregate metrics alone cannot reconstruct individual events.
+
+```bash
+python -m decoupled_id.A.sensitivity \
+  --plan runs/ovis/events.json --candidates runs/ovis/report/candidates.csv \
+  --bootstrap 1000 --seed 2026 --out runs/ovis/report
+```
+
 ## Regenerate the figures
 
-The reference environment includes Matplotlib. If you only want to redraw the figures, install Matplotlib 3.7 or newer in your environment (`python -m pip install "matplotlib>=3.7"`). The first command redraws the three tracked SVGs from the published Experiment A table. The second writes a separate set from your own report. Choose the command that matches your input.
+The reference environment includes Matplotlib. To redraw the figures alone, install Matplotlib 3.7 or newer (`python -m pip install "matplotlib>=3.7"`). The first command uses the published tables. The second uses your own report and writes to a separate directory.
 
 ```bash
 python tools/plot_results.py
 python tools/plot_results.py --metrics runs/ovis/report/metrics.csv --out runs/ovis/figures
 ```
+
+With both supplementary tables beside `metrics.csv`, either command draws five SVGs, including [aggregation.svg](../results/ovis/figures/aggregation.svg) and [object_count.svg](../results/ovis/figures/object_count.svg). To load the two tables from another directory, pass `--sensitivity-dir PATH` to the plotting script. A report containing only the original tables still produces the three primary figures.
 
 The figures report return-frame decisions under ground-truth identity histories and category-matched mask candidates. Raw frames, annotations, model weights and per-instance caches remain local inputs and outputs of the reproduction procedure.
 

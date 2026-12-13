@@ -59,12 +59,16 @@ annotations*.json
 !/results/ovis/geometry.csv
 !/results/ovis/paired.csv
 !/results/ovis/supplementary_pairs.csv
+!/results/ovis/sensitivity.csv
+!/results/ovis/sensitivity_pairs.csv
 !/results/ovis/settings.json
 !/results/ovis/figures/
 /results/ovis/figures/*
 !/results/ovis/figures/outcomes.svg
 !/results/ovis/figures/displacement.svg
 !/results/ovis/figures/recovery_by_gap.svg
+!/results/ovis/figures/aggregation.svg
+!/results/ovis/figures/object_count.svg
 
 # Local environments, credentials, editors and build products
 .venv/

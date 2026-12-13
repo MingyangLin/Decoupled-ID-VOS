@@ -145,6 +145,43 @@ def _csv(path, rows, columns):
         writer.writerows(rows)
 
 
+def read_event_counts(events, candidates, groups):
+    """Rebuild aligned per-event outcome counts, including events with no query masks."""
+    fields = ("video_id", "category_id", "t0", "tq")
+
+    def key(row):
+        return tuple(int(row[k]) for k in fields)
+
+    index = {key(event): event for event in events}
+    if len(index) != len(events):
+        raise ValueError("Duplicate test events")
+    counts = {k: np.zeros((len(groups), len(BINS)), dtype=np.int64) for k in index}
+    seen = defaultdict(dict)
+    with Path(candidates).open(encoding="utf-8-sig", newline="") as handle:
+        for row in csv.DictReader(handle):
+            group = row["group"]
+            if group not in groups:
+                continue
+            k, tid = key(row), int(row["truth_id"])
+            if k not in index or tid in seen[k, group] or int(row["gap"]) != index[k]["gap"]:
+                raise ValueError(f"Unexpected or duplicate candidate for {group} at {k}")
+            outcome = row["outcome"]
+            if outcome == "empty_gallery_control":
+                seen[k, group][tid] = False
+                continue
+            code = BINS.index(outcome)
+            seen[k, group][tid] = code in OLD
+            counts[k][groups.index(group), code] += 1
+    for k, event in index.items():
+        ref = seen[k, groups[0]]
+        n_old = sum(ref.values())
+        if (n_old != event.get("n_old", n_old)
+                or len(ref) - n_old != event.get("n_new", len(ref) - n_old)
+                or any(seen[k, g] != ref for g in groups)):
+            raise ValueError(f"Inconsistent test candidates or old/new labels at {k}")
+    return index, counts
+
+
 def _observed_slices(event, prepared, shared):
     gap = event["gap"]
     truth, old = set(prepared.truth), set(prepared.old_ids)
@@ -394,6 +431,13 @@ def run_evaluation(plan, cache, output: Path, *, seed, bootstrap, experiment="A"
                        split_videos={k: len({e["video_id"] for e in v}) for k, v in partitions.items()},
                        overall=[r for r in rows if r["stratum"] == "all"],
                        comparisons=[p for p in pairs if p["stratum"] == "all"])
+        if experiment == "A" and active and partitions["test"]:
+            from .A.sensitivity import write_tables
+
+            summary["sensitivity_rows"] = write_tables(
+                partitions["test"], folder / "candidates.csv", folder, seed=seed,
+                bootstrap=bootstrap, groups=tuple(g for g in GROUPS if g in active),
+            )
         if not active:
             summary["evaluation_note"] = (
                 "No group had an estimable calibration operating point. Test rates and paired "
