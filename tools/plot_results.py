@@ -6,6 +6,7 @@ from io import StringIO
 from pathlib import Path
 
 import matplotlib
+import numpy as np
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -135,31 +136,62 @@ def recovery_gaps(table):
 
 def draw_recovery(table):
     gaps = recovery_gaps(table)
-    panels = [
-        ("(a) Single observation", ("iou", "last")),
-        ("(b) Appearance memory", ("fifo", "diversity")),
-        ("(c) Cue fusion", ("fixed", "decay")),
-    ]
-    # A small filled square remains visible inside the open circle at near-ties.
-    styles = [("o-", BLUE, "white", 7.5), ("s--", ORANGE, ORANGE, 3.5)]
-    fig, axes = plt.subplots(1, 3, sharey=True, figsize=(9.6, 3.35))
-    fig.subplots_adjust(left=0.075, right=0.98, top=0.88, bottom=0.22, wspace=0.15)
-    for ax, (title, groups) in zip(axes, panels):
-        for group, (fmt, color, face, size) in zip(groups, styles):
-            rows = [table[f"gap={gap}", group, "recovery"] for gap in gaps]
-            rates = [100 * float(r["estimate"]) for r in rows]
-            lows = [100 * float(r["ci_low"]) for r in rows]
-            highs = [100 * float(r["ci_high"]) for r in rows]
-            ax.fill_between(gaps, lows, highs, color=color, alpha=0.16, lw=0)
-            ax.plot(gaps, rates, fmt, color=color, lw=1.5, label=GROUPS[group],
-                    ms=size, mfc=face, mew=1.2)
-        ax.set_title(title)
-        ax.set_xticks(gaps)
-        ax.set_ylim(0, 100)
-        ax.grid(axis="y")
-        ax.legend(loc="upper right", borderaxespad=0.25)
-    axes[0].set_ylabel("ID recovery (%, 95% bootstrap CI)")
-    fig.supxlabel("Gap (annotation steps)", fontsize=10, y=0.055)
+    # Open markers keep smaller symbols visible when estimates nearly coincide.
+    styles = {
+        "iou": ("#1768A4", "o", "-", 9, False),
+        "last": ("#525C68", "X", (0, (1, 1.6)), 6, True),
+        "fifo": ("#A96A00", "s", (0, (4, 2)), 4, True),
+        "diversity": ("#8053A5", "D", (0, (7, 2, 1, 2)), 8, False),
+        "fixed": ("#CD4C12", "^", "-", 7, True),
+        "decay": ("#008269", "v", (0, (6, 2.5)), 6, True),
+    }
+    fig, ax = plt.subplots(figsize=(9.6, 6.35))
+    fig.subplots_adjust(left=0.075, right=0.89, top=0.9, bottom=0.11)
+    for group, label in GROUPS.items():
+        color, marker, line, size, filled = styles[group]
+        rows = [table[f"gap={gap}", group, "recovery"] for gap in gaps]
+        rates = [100 * float(r["estimate"]) for r in rows]
+        lows = [100 * float(r["ci_low"]) for r in rows]
+        highs = [100 * float(r["ci_high"]) for r in rows]
+        ax.fill_between(gaps, lows, highs, color=color, alpha=0.055, lw=0)
+        ax.plot(gaps, rates, color=color, ls=line, lw=1.9, label=label,
+                marker=marker, ms=size, mfc=color if filled else "none",
+                mec="white" if filled else color, mew=0.65 if filled else 1.45,
+                zorder=4 if filled else 3)
+    ax.set_xticks(gaps)
+    # Keep early high scores visible while expanding the dense 20–60% range.
+    ax.set_yscale("function", functions=(
+        lambda y: np.where(y <= 60, y, 60 + (y - 60) / 2),
+        lambda y: np.where(y <= 60, y, 60 + (y - 60) * 2),
+    ))
+    low, high = ax.dataLim.intervaly
+    ticks = [*range(0, 61, 5), 70, 80, 90, 100]
+    ax.set_yticks(ticks)
+    ax.set_ylim(15 if low >= 16 else 0, 95 if high <= 94 else 100)
+    ax.margins(x=0.025)
+    ax.grid(axis="y")
+    ax.get_ygridlines()[ticks.index(60)].set(color="0.55", ls="-", lw=0.8)
+    ax.text(0.985, 0.845, "Grid spacing changes from 5 to 10 percentage points above 60%",
+            transform=ax.transAxes, ha="right", color="0.35", fontsize=9)
+
+    # Separate the final labels without moving the observations.
+    to_axes = ax.transData - ax.transAxes
+    last, spacing = 0, 0.045
+    for i, series in enumerate(sorted(ax.lines, key=lambda s: s.get_ydata()[-1])):
+        y = series.get_ydata()[-1]
+        point = (gaps[-1], y)
+        label_y = max(last + spacing, to_axes.transform(point)[1])
+        last = min(label_y, 0.96 - (len(ax.lines) - i - 1) * spacing)
+        color = series.get_color()
+        ax.annotate(f"{y:.2f}%", xy=point, xytext=(1.045, last),
+                    textcoords="axes fraction", color=color, va="center",
+                    fontsize=10, arrowprops=dict(arrowstyle="-", color=color, lw=0.9,
+                                                shrinkA=1, shrinkB=5))
+
+    ax.set_ylabel("ID recovery (%, 95% bootstrap CI)", fontsize=11)
+    ax.set_xlabel("Gap (annotation steps)", fontsize=11)
+    fig.legend(loc="upper center", ncol=6, handlelength=2.5, handletextpad=0.5,
+               columnspacing=1.25, borderaxespad=1.1)
     return fig
 
 
