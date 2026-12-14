@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md) · [Reproduction guide](docs/reproduce.md) · [Results](#results) · [A metrics](results/ovis/A/metrics.csv) · [B metrics](results/ovis/B/metrics.csv)
 
+![OVIS elephant herd with known IDs through frame 9 and predicted IDs at frame 24 after 15 frames of frozen memory](docs/demo.png)
+
 ## Introduction
 
 Suppose a user asks a streaming video segmenter to track “cats.” It finds a black cat and a white cat and assigns each an ID. The user narrows the prompt to “black cats,” then switches back to “cats.” The white cat should recover its original ID, and a cat that entered the scene in the meantime should receive a new one. What should the tracker remember about the white cat while its mask is no longer being updated?

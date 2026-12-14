@@ -41,6 +41,7 @@
 *.jpg
 *.jpeg
 *.png
+!/docs/demo.png
 *.mp4
 *.zip
 *.tar
