@@ -30,12 +30,12 @@ results/ovis/                 runs/ovis/
 The reference run used Python 3.12.3 and the CUDA 12.8 builds of PyTorch and torchvision on an NVIDIA GPU. From the repository root, install the editable project, OpenCLIP and plotting tools with the [reference requirements](../requirements.txt). If the environment is already active, run only the install command. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
-uv venv --python 3.12.3 --seed .venv
+uv venv --python 3.12.3 --seed --prompt div .venv
 source .venv/bin/activate
 uv pip install -r requirements.txt
 ```
 
-`.venv` is the environment directory. To use a different location, pass it to `uv venv` and activate the script under that directory. To move an existing environment, create a fresh one at the new path and rerun the install command. [Python virtual environments](https://docs.python.org/3.12/library/venv.html#how-venvs-work)
+With `--prompt div`, the default Bash prompt starts with `(div)` after activation. `.venv` is the environment directory. To use a different location, pass it to `uv venv` and activate the script under that directory. To move an existing environment, create a fresh one at the new path and rerun the install command. [Python virtual environments](https://docs.python.org/3.12/library/venv.html#how-venvs-work)
 
 The same requirements file works with `python -m pip install -r requirements.txt` in an environment with pip.
 
